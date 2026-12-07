@@ -3,6 +3,7 @@ import { ChevronLeft, Printer } from "lucide-react";
 import { useData } from "../store.jsx";
 import { sizeOf, finishLabel, lineBf, lineBoards, lineLbs } from "../lib/catalog";
 import { num, longDate, formatPhone } from "../lib/format";
+import { brokerFor } from "../lib/brokers";
 import { Btn, Field } from "../ui.jsx";
 
 /* Bill of lading for a truckload. One page per pickup, because each vendor
@@ -13,7 +14,8 @@ export default function BOL({ id }) {
   const t = truckloads.find((x) => x.id === id);
   const truck = settings.truck || { lbsPerBf: 1.5, wetFactor: 1 };
   const shop = settings.shop || {};
-  const broker = settings.broker || {};
+  // The broker this truck was booked with, not just the default one.
+  const broker = brokerFor(settings, t?.broker);
   const [f, setF] = useState({ carrier: "", trailer: "", seal: "", pro: "", terms: "Third party, bill to consignee", notes: "" });
   const set = (k) => (e) => setF((cur) => ({ ...cur, [k]: e.target.value }));
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Check } from "lucide-react";
+import { Check, Plus, Trash2 } from "lucide-react";
 import { useData } from "../store.jsx";
+import { brokerList } from "../lib/brokers";
 import { PageHeader, Section, Field, Btn } from "../ui.jsx";
 
 function SettingForm({ title, keyName, fields, help }) {
@@ -69,12 +70,51 @@ function Zones() {
   );
 }
 
+const BROKER_FIELDS = [{ key: "name", label: "Name" }, { key: "company", label: "Company" }, { key: "email", label: "Email" }, { key: "phone", label: "Phone" }];
+
+function Brokers() {
+  const { settings, saveSetting } = useData();
+  const [list, setList] = useState(() => brokerList(settings).map((b) => ({ ...b })));
+  const [saved, setSaved] = useState(false);
+  const edit = (i, k, val) => setList((cur) => cur.map((b, j) => (j === i ? { ...b, [k]: val } : b)));
+  const save = async () => {
+    const clean = list.map((b) => ({ ...b, name: (b.name || "").trim(), email: (b.email || "").trim() })).filter((b) => b.name || b.email);
+    await saveSetting("brokers", clean);
+    // The first broker also stays in the old single setting, so anything still reading it keeps working.
+    await saveSetting("broker", clean[0] || {});
+    setList(clean);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1500);
+  };
+  return (
+    <Section title="Freight brokers" action={<Btn kind="primary" onClick={save}>{saved ? <><Check size={14} /> Saved</> : "Save"}</Btn>}>
+      <p className="text-xs text-faint mb-3">Who a truckload booking email can go to. You pick one each time you email; the first one is picked by default.</p>
+      <div className="space-y-3">
+        {list.map((b, i) => (
+          <div key={i} className="rounded-lg border border-kraft p-3">
+            <div className="grid sm:grid-cols-4 gap-3">
+              {BROKER_FIELDS.map((f) => (
+                <Field key={f.key} label={f.label}>
+                  <input className="field" value={b[f.key] ?? ""} onChange={(e) => edit(i, f.key, e.target.value)} />
+                </Field>
+              ))}
+            </div>
+            <div className="flex justify-end mt-2">
+              <button onClick={() => setList((cur) => cur.filter((_, j) => j !== i))} className="text-xs text-faint hover:text-redwood inline-flex items-center gap-1"><Trash2 size={13} /> Remove</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <Btn className="mt-3" onClick={() => setList((cur) => [...cur, { name: "", company: "", email: "", phone: "" }])}><Plus size={14} /> Add broker</Btn>
+    </Section>
+  );
+}
+
 export default function Settings() {
   return (
     <div className="space-y-5">
       <PageHeader title="Settings" />
-      <SettingForm title="Freight broker" keyName="broker" help="Who the truckload booking email goes to."
-        fields={[{ key: "name", label: "Name" }, { key: "company", label: "Company" }, { key: "email", label: "Email", wide: true }, { key: "phone", label: "Phone" }]} />
+      <Brokers />
       <SettingForm title="Truck" keyName="truck" help="Nominal limits for a 53 ft trailer. Wet factor multiplies the weight of any line marked wet, so 1.3 means 30% heavier."
         fields={[
           { key: "maxLbs", label: "Max weight (lbs)", type: "number" }, { key: "spots", label: "Unit spots", type: "number" },

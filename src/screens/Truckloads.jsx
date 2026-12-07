@@ -6,6 +6,7 @@ import { bestRoute, mapsLink, miles } from "../lib/route";
 import { money, num, shortDate, longDate, formatPhone } from "../lib/format";
 import { today, uid, nextNumber } from "../lib/db";
 import { go } from "../lib/nav";
+import { brokerList } from "../lib/brokers";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import BOL from "./BOL.jsx";
 
@@ -46,7 +47,7 @@ function TruckList() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Truckloads" sub="Build a load, route the pickups, book it with Charlie">
+      <PageHeader title="Truckloads" sub="Build a load, route the pickups, book it with a broker">
         <Btn kind="primary" onClick={() => go("truckloads/new")}><Plus size={15} /> New truckload</Btn>
       </PageHeader>
 
@@ -105,7 +106,7 @@ function Builder({ id }) {
   const existing = id ? truckloads.find((t) => t.id === id) : null;
   const truck = settings.truck || { maxLbs: 48000, spots: 32, courses: 8, perCourse: 4, lbsPerBf: 1.5, wetFactor: 1 };
   const shop = settings.shop || {};
-  const broker = settings.broker || {};
+  const brokers = brokerList(settings);
 
   const [t, setT] = useState(() => existing
     // A hand-set order is saved as {locked, order}; otherwise route is just the ids.
@@ -172,7 +173,7 @@ function Builder({ id }) {
       ...(t.id ? { id: t.id } : {}),
       number: t.number, date: t.date || null, status: t.status, freight: t.freight === "" ? null : Number(t.freight),
       notes: t.notes || null, picks: t.picks.filter((p) => p.supplierId), route: t.route_locked ? { locked: true, order: order.map((s) => s.id) } : order.map((s) => s.id),
-      zone_ids: zoneIds, po_ids: t.po_ids || [], broker: broker.name || null, ...extra,
+      zone_ids: zoneIds, po_ids: t.po_ids || [], broker: t.broker || brokers[0]?.name || null, ...extra,
     };
     const saved = await saveTruckload(row);
     setT((cur) => ({ ...cur, ...saved, route: cur.route, route_locked: cur.route_locked, picks: saved.picks.length ? saved.picks : [blankPick()] }));
@@ -204,7 +205,7 @@ function Builder({ id }) {
             {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </Field>
-        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="From Charlie" /></Field>
+        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="From the broker" /></Field>
         <Field label="Zones"><div className="field bg-paper text-sm truncate">{zoneIds.map((z) => zones.find((x) => x.id === z)?.name).join(" + ") || "Set by vendors"}</div></Field>
       </div>
 
@@ -333,14 +334,19 @@ function Builder({ id }) {
         {pos.filter((p) => (t.po_ids || []).includes(p.id)).map((p) => (
           <a key={p.id} href={`#/po/${p.id}`} className="font-mono text-xs font-semibold text-redwood underline underline-offset-2 mr-1">{p.number}</a>
         ))}
-        <Btn onClick={() => setEmailOpen(true)} disabled={live.length === 0}><Mail size={15} /> Email to {broker.name || "broker"}</Btn>
+        <Btn onClick={() => setEmailOpen(true)} disabled={live.length === 0}><Mail size={15} /> {t.broker ? `Email to ${t.broker}` : "Email a broker"}</Btn>
         <Btn kind="primary" onClick={() => setPoOpen(true)} disabled={needPO.length === 0 || needLines.some((r) => !(Number(r.price) > 0))}>
           <FileText size={15} /> {needPO.length === 0 && hasPO.size ? `${hasPO.size} PO${hasPO.size === 1 ? "" : "s"} created` : hasPO.size ? `Create ${needPO.length} more PO${needPO.length === 1 ? "" : "s"}` : "Create POs"}
         </Btn>
       </div>
 
-      {emailOpen && <BrokerEmail t={t} order={order} live={live} shop={shop} broker={broker} lbs={lbs} units={units} onClose={() => setEmailOpen(false)}
-        onBooked={async () => { await persist({ status: t.status === "planning" ? "booked" : t.status }); setT((c) => ({ ...c, status: c.status === "planning" ? "booked" : c.status })); }} />}
+      {emailOpen && <BrokerEmail t={t} order={order} live={live} shop={shop} brokers={brokers} current={t.broker} lbs={lbs} units={units} onClose={() => setEmailOpen(false)}
+        onBooked={async (b) => {
+          // Remember who this truck went to, so the bill of lading shows the right broker.
+          const who = b.name || b.email || null;
+          await persist({ status: t.status === "planning" ? "booked" : t.status, broker: who });
+          setT((c) => ({ ...c, broker: who, status: c.status === "planning" ? "booked" : c.status }));
+        }} />}
       {poOpen && <CreatePOs t={t} order={needPO} live={needLines} products={products} freight={freight} bf={bf} onClose={() => setPoOpen(false)}
         onCreate={async () => {
           const drafts = needPO.map((s) => {
@@ -420,8 +426,15 @@ function TruckPicture({ spots, truck, colorOf }) {
   );
 }
 
-function BrokerEmail({ t, order, live, shop, broker, lbs, units, onClose, onBooked }) {
+const OTHER = "__other";
+
+function BrokerEmail({ t, order, live, shop, brokers, current, lbs, units, onClose, onBooked }) {
   const [copied, setCopied] = useState(false);
+  // Start on the broker this truck already went to, else the first saved one.
+  const start = brokers.findIndex((b) => b.name === current);
+  const [pick, setPick] = useState(brokers.length ? String(start >= 0 ? start : 0) : OTHER);
+  const [other, setOther] = useState({ name: "", email: "" });
+  const broker = pick === OTHER ? other : brokers[Number(pick)] || {};
   const lines = [];
   lines.push(`Hi ${broker.name || "there"},`);
   lines.push("");
@@ -453,13 +466,26 @@ function BrokerEmail({ t, order, live, shop, broker, lbs, units, onClose, onBook
 
   return (
     <Modal title={`Email to ${broker.name || "broker"}`} onClose={onClose} wide>
-      {!broker.email && <div className="rounded-md bg-warn-light text-warn text-xs px-3 py-2 mb-3">No email saved for {broker.name || "the broker"} yet. Add it in Settings, or type it in your mail app.</div>}
+      <div className="grid sm:grid-cols-3 gap-3 mb-3">
+        <Field label="Send to">
+          <select className="field" value={pick} onChange={(e) => setPick(e.target.value)}>
+            {brokers.map((b, i) => <option key={i} value={String(i)}>{[b.name, b.company].filter(Boolean).join(", ") || b.email}</option>)}
+            <option value={OTHER}>Someone else</option>
+          </select>
+        </Field>
+        {pick === OTHER && <>
+          <Field label="Name"><input className="field" value={other.name} onChange={(e) => setOther({ ...other, name: e.target.value })} /></Field>
+          <Field label="Email"><input className="field" type="email" value={other.email} onChange={(e) => setOther({ ...other, email: e.target.value })} /></Field>
+        </>}
+      </div>
+      {pick === OTHER && <div className="text-xs text-faint mb-3">To keep this broker for next time, add them under Freight brokers in Settings.</div>}
+      {pick !== OTHER && !broker.email && <div className="rounded-md bg-warn-light text-warn text-xs px-3 py-2 mb-3">No email saved for {broker.name || "the broker"} yet. Add it in Settings, or type it in your mail app.</div>}
       <div className="text-xs text-faint mb-1">Subject</div>
       <div className="font-semibold mb-3">{subject}</div>
       <pre className="whitespace-pre-wrap text-sm bg-paper rounded-lg p-4 max-h-[50vh] overflow-auto font-sans">{body}</pre>
       <div className="flex flex-wrap justify-end gap-2 mt-4">
         <Btn onClick={async () => { await navigator.clipboard.writeText(`${subject}\n\n${body}`); setCopied(true); }}>{copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy"}</Btn>
-        <a href={mailto} onClick={() => onBooked()}><Btn kind="primary"><Mail size={14} /> Open in mail</Btn></a>
+        <a href={mailto} onClick={() => onBooked(broker)}><Btn kind="primary"><Mail size={14} /> Open in mail</Btn></a>
       </div>
       <div className="text-xs text-faint mt-2 text-right">Opening it in mail marks the truck as booked.</div>
     </Modal>

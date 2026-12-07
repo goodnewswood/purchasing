@@ -183,6 +183,9 @@ function Builder({ id }) {
 
   const vendorOptions = (pickVendorId) => active.filter((v) => v.id === pickVendorId || !v.hidden);
   const missingInfo = stops.filter((s) => !s.address || s.lat == null);
+  // Rough box around the western states; anything outside is almost surely a typo.
+  const pinOff = (p) => p?.lat != null && (Number(p.lat) < 30 || Number(p.lat) > 50 || Number(p.lng) < -125 || Number(p.lng) > -110);
+  const oddPins = [...stops.filter(pinOff).map((s) => s.name), ...(pinOff(shop) ? ["the shop (in Settings)"] : [])];
 
   return (
     <div className="space-y-5">
@@ -286,6 +289,13 @@ function Builder({ id }) {
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold">{s.name}</div>
                       <div className="text-xs text-faint truncate">{s.address || "No pickup address"}{s.v?.pv.hours ? ` · ${s.v.pv.hours}` : ""}</div>
+                      {/* Each leg's miles and a link to the pin, so a pin in the wrong place is easy to spot. */}
+                      {s.lat != null && (
+                        <div className="text-xs text-faint">
+                          {miles(s, order[i + 1] || shop) != null && <>About {num(Math.round(miles(s, order[i + 1] || shop)))} mi to {order[i + 1] ? order[i + 1].name : "the shop"} · </>}
+                          <a className="underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${s.lat},${s.lng}`}>see pin</a>
+                        </div>
+                      )}
                     </div>
                     {t.route_locked && (
                       <div className="flex flex-col">
@@ -297,12 +307,13 @@ function Builder({ id }) {
                 ))}
                 <li className="flex items-start gap-3">
                   <span className="mt-0.5 h-6 w-6 shrink-0 rounded-full bg-ink text-white flex items-center justify-center"><MapPin size={12} /></span>
-                  <div><div className="font-semibold">Deliver to shop</div><div className="text-xs text-faint">{shop.address}</div></div>
+                  <div><div className="font-semibold">Deliver to shop</div><div className="text-xs text-faint">{shop.address}</div>
+                    {shop.lat != null && <div className="text-xs text-faint"><a className="underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps?q=${shop.lat},${shop.lng}`}>see pin</a></div>}</div>
                 </li>
               </ol>
               <div className="flex flex-wrap items-center gap-3 mt-4 text-sm">
                 {/* A stop or the shop without a map spot counts as 0 miles, so only show a total that covers the whole drive. */}
-                {routeMiles > 0 && missingInfo.length === 0 && shop.lat != null
+                {routeMiles > 0 && missingInfo.length === 0 && shop.lat != null && oddPins.length === 0
                   ? <span className="text-faint">About {num(Math.round(routeMiles))} miles, first pickup to the shop</span>
                   : order.length > 0 && <span className="text-faint">Miles show once every stop and the shop are on the map</span>}
                 <a className="inline-flex items-center gap-1 font-semibold text-redwood" target="_blank" rel="noreferrer" href={mapsLink([...order.map((s) => s.address), shop.address])}>Open in Google Maps <ExternalLink size={13} /></a>
@@ -312,6 +323,13 @@ function Builder({ id }) {
                 <div className="mt-3 rounded-md bg-warn-light text-warn text-xs px-3 py-2 flex gap-2">
                   <AlertTriangle size={14} className="shrink-0" />
                   <span>The shop isn't on the map, so the pickup order ignores the drive home. Add the shop's latitude and longitude in Settings.</span>
+                </div>
+              )}
+              {/* A pin far outside the West (often a longitude missing its minus sign) throws the whole order off. */}
+              {oddPins.length > 0 && (
+                <div className="mt-3 rounded-md bg-warn-light text-warn text-xs px-3 py-2 flex gap-2">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>These map pins look wrong, far from California: {oddPins.join(", ")}. Check that the longitude starts with a minus sign, like -121.10.</span>
                 </div>
               )}
               {missingInfo.length > 0 && (
@@ -355,7 +373,7 @@ function Builder({ id }) {
 
       {emailOpen && <BrokerEmail t={t} order={order} live={live} shop={shop} brokers={brokers} current={t.broker} lbs={lbs} units={units} onClose={() => setEmailOpen(false)}
         // Only quote miles when every stop and the shop are on the map, or the number comes up short.
-        routeMiles={missingInfo.length === 0 && shop.lat != null && routeMiles > 0 ? routeMiles : null}
+        routeMiles={missingInfo.length === 0 && shop.lat != null && oddPins.length === 0 && routeMiles > 0 ? routeMiles : null}
         onBooked={async (b) => {
           // Remember who this truck went to, so the bill of lading shows the right broker.
           const who = b.name || b.email || null;

@@ -29,7 +29,9 @@ function VendorList() {
     if (zone !== "all" && (v.pv.zone_id || "none") !== zone) return false;
     const hay = [v.name, v.contact, v.phone, v.code, v.pv.pickup_address].join(" ").toLowerCase();
     return !q || hay.includes(q.toLowerCase());
-  });
+  })
+    // Straight A to Z here so a vendor is easy to find by name; the tier filter still narrows it
+    .sort((a, b) => (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base", numeric: true }));
   const missingAddress = vendors.filter((v) => !v.hidden && v.pv.tier && v.pv.tier <= 2 && !v.pv.pickup_address);
 
   const create = async () => {

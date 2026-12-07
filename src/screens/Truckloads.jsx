@@ -301,7 +301,10 @@ function Builder({ id }) {
                 </li>
               </ol>
               <div className="flex flex-wrap items-center gap-3 mt-4 text-sm">
-                {routeMiles > 0 && <span className="text-faint">About {num(routeMiles)} miles with pickups</span>}
+                {/* A stop or the shop without a map spot counts as 0 miles, so only show a total that covers the whole drive. */}
+                {routeMiles > 0 && missingInfo.length === 0 && shop.lat != null
+                  ? <span className="text-faint">About {num(Math.round(routeMiles))} miles, first pickup to the shop</span>
+                  : order.length > 0 && <span className="text-faint">Miles show once every stop and the shop are on the map</span>}
                 <a className="inline-flex items-center gap-1 font-semibold text-redwood" target="_blank" rel="noreferrer" href={mapsLink([...order.map((s) => s.address), shop.address])}>Open in Google Maps <ExternalLink size={13} /></a>
               </div>
               {/* Without the shop on the map, the order can't account for the drive home and may come out backwards. */}

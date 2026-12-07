@@ -334,7 +334,7 @@ function Builder({ id }) {
         {pos.filter((p) => (t.po_ids || []).includes(p.id)).map((p) => (
           <a key={p.id} href={`#/po/${p.id}`} className="font-mono text-xs font-semibold text-redwood underline underline-offset-2 mr-1">{p.number}</a>
         ))}
-        <Btn onClick={() => setEmailOpen(true)} disabled={live.length === 0}><Mail size={15} /> {t.broker ? `Email to ${t.broker}` : "Email a broker"}</Btn>
+        <Btn onClick={() => setEmailOpen(true)} disabled={live.length === 0}><Mail size={15} /> Email a broker</Btn>
         <Btn kind="primary" onClick={() => setPoOpen(true)} disabled={needPO.length === 0 || needLines.some((r) => !(Number(r.price) > 0))}>
           <FileText size={15} /> {needPO.length === 0 && hasPO.size ? `${hasPO.size} PO${hasPO.size === 1 ? "" : "s"} created` : hasPO.size ? `Create ${needPO.length} more PO${needPO.length === 1 ? "" : "s"}` : "Create POs"}
         </Btn>

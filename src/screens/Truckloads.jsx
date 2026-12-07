@@ -304,6 +304,13 @@ function Builder({ id }) {
                 {routeMiles > 0 && <span className="text-faint">About {num(routeMiles)} miles with pickups</span>}
                 <a className="inline-flex items-center gap-1 font-semibold text-redwood" target="_blank" rel="noreferrer" href={mapsLink([...order.map((s) => s.address), shop.address])}>Open in Google Maps <ExternalLink size={13} /></a>
               </div>
+              {/* Without the shop on the map, the order can't account for the drive home and may come out backwards. */}
+              {shop.lat == null && (
+                <div className="mt-3 rounded-md bg-warn-light text-warn text-xs px-3 py-2 flex gap-2">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>The shop isn't on the map, so the pickup order ignores the drive home. Add the shop's latitude and longitude in Settings.</span>
+                </div>
+              )}
               {missingInfo.length > 0 && (
                 <div className="mt-3 rounded-md bg-warn-light text-warn text-xs px-3 py-2 flex gap-2">
                   <AlertTriangle size={14} className="shrink-0" />
@@ -344,6 +351,8 @@ function Builder({ id }) {
       </div>
 
       {emailOpen && <BrokerEmail t={t} order={order} live={live} shop={shop} brokers={brokers} current={t.broker} lbs={lbs} units={units} onClose={() => setEmailOpen(false)}
+        // Only quote miles when every stop and the shop are on the map, or the number comes up short.
+        routeMiles={missingInfo.length === 0 && shop.lat != null && routeMiles > 0 ? routeMiles : null}
         onBooked={async (b) => {
           // Remember who this truck went to, so the bill of lading shows the right broker.
           const who = b.name || b.email || null;
@@ -467,7 +476,7 @@ function TruckPicture({ deck, truck, colorOf }) {
 
 const OTHER = "__other";
 
-function BrokerEmail({ t, order, live, shop, brokers, current, lbs, units, onClose, onBooked }) {
+function BrokerEmail({ t, order, live, shop, brokers, current, lbs, units, routeMiles, onClose, onBooked }) {
   const [copied, setCopied] = useState(false);
   // Start on the broker this truck already went to, else the first saved one.
   const start = brokers.findIndex((b) => b.name === current);
@@ -497,6 +506,7 @@ function BrokerEmail({ t, order, live, shop, brokers, current, lbs, units, onClo
   lines.push(hasLong
     ? `Total: ${units} units, about ${num(lbs)} lbs. Lumber on units, some long, double stacked, 53 ft trailer.`
     : `Total: ${units} units, about ${num(lbs)} lbs. Lumber on standard units, double stacked, 53 ft trailer.`);
+  if (routeMiles) lines.push(`Mileage: about ${num(Math.round(routeMiles))} miles from the first pickup to our shop.`);
   if (t.notes) lines.push(t.notes);
   lines.push("");
   lines.push("Let me know the rate and timing.");

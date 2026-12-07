@@ -130,11 +130,13 @@ function Builder({ id }) {
   const rows = t.picks.map((p) => ({ ...p, v: vendorOf(p.supplierId), bf: lineBf(p), boards: lineBoards(p), lbs: lineLbs(p, truck), cost: lineCost(p) }));
   const live = rows.filter((r) => r.supplierId && Number(r.units) > 0);
   const units = live.reduce((s, r) => s + Number(r.units), 0);
+  // Long material takes more than one spot per unit, so space is counted in spots, not units.
+  const spotsUsed = live.reduce((s, r) => s + Number(r.units) * spanOf(r), 0);
   const lbs = live.reduce((s, r) => s + r.lbs, 0);
   const bf = live.reduce((s, r) => s + r.bf, 0);
   const goods = live.reduce((s, r) => s + r.cost, 0);
   const freight = Number(t.freight) || 0;
-  const overSpots = units > truck.spots;
+  const overSpots = spotsUsed > truck.spots;
   const overWeight = lbs > truck.maxLbs;
 
   // Route: one stop per vendor, shortest order ending at the shop.
@@ -153,11 +155,7 @@ function Builder({ id }) {
     return sum + (miles(s, next) || 0);
   }, 0) : 0;
 
-  // Fill the truck in pickup order, nose first.
-  const spots = [];
-  order.forEach((s) => live.filter((r) => r.supplierId === s.id).forEach((r) => {
-    for (let i = 0; i < Number(r.units); i++) spots.push({ sid: s.id, label: r.size });
-  }));
+  const deck = placeOnDeck(order, live, truck);
 
   /* POs go out one vendor at a time. A vendor that already has a PO from
      this truck is skipped, so someone can add more vendors later and make
@@ -209,7 +207,7 @@ function Builder({ id }) {
         <Field label="Zones"><div className="field bg-paper text-sm truncate">{zoneIds.map((z) => zones.find((x) => x.id === z)?.name).join(" + ") || "Set by vendors"}</div></Field>
       </div>
 
-      <TruckGauge units={units} lbs={lbs} truck={truck} overSpots={overSpots} overWeight={overWeight} />
+      <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={truck} overSpots={overSpots} overWeight={overWeight} />
 
       <Section title="What goes on the truck" action={<Btn kind="soft" onClick={() => set({ picks: [...t.picks, blankPick()] })}><Plus size={14} /> Add a line</Btn>}>
         <div className="space-y-3">
@@ -259,7 +257,12 @@ function Builder({ id }) {
                   {Number(r.units) > 0 && <span>{!isDF && `${num(r.boards)} boards · `}{num(r.bf)} bf · {num(r.lbs)} lbs</span>}
                   {Number(r.units) > 0 && <span className="font-semibold text-ink">{money(r.cost)}</span>}
                   {/* Starts from how the vendor stores their wood; change it per load if needed. */}
-                  <select className="ml-auto rounded border border-kraft bg-white px-1.5 py-0.5 text-xs text-ink" value={r.wet ? "uncovered" : "covered"} onChange={(e) => setPick(r.key, { wet: e.target.value === "uncovered" })}>
+                  {/* Longer material runs down the trailer and covers more than one spot per unit. */}
+                  <select className="ml-auto rounded border border-kraft bg-white px-1.5 py-0.5 text-xs text-ink" value={String(spanOf(r))} title="Deck space per unit"
+                    onChange={(e) => setPick(r.key, { spotsPerUnit: Number(e.target.value) })}>
+                    {SPANS.map((s) => <option key={s.n} value={String(s.n)}>{s.label}</option>)}
+                  </select>
+                  <select className="rounded border border-kraft bg-white px-1.5 py-0.5 text-xs text-ink" value={r.wet ? "uncovered" : "covered"} onChange={(e) => setPick(r.key, { wet: e.target.value === "uncovered" })}>
                     <option value="covered">Covered / dry</option>
                     <option value="uncovered">Uncovered / wet</option>
                   </select>
@@ -312,7 +315,7 @@ function Builder({ id }) {
         </Section>
 
         <Section title="How it loads" action={<span className="text-xs text-faint">nose on the left</span>}>
-          <TruckPicture spots={spots} truck={truck} colorOf={colorOf} />
+          <TruckPicture deck={deck} truck={truck} colorOf={colorOf} />
           <div className="flex flex-wrap gap-3 mt-3 text-xs">
             {order.map((s) => <span key={s.id} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: colorOf(s.id) }} /> {s.name}</span>)}
           </div>
@@ -381,11 +384,11 @@ const Num = ({ label, value }) => (
   <div><div className="text-[11px] font-mono text-kraft-dark uppercase">{label}</div><div className="text-xl font-extrabold">{value}</div></div>
 );
 
-function TruckGauge({ units, lbs, truck, overSpots, overWeight }) {
+function TruckGauge({ units, used, lbs, truck, overSpots, overWeight }) {
   const bar = (val, max, over) => (
     <div className="h-2.5 rounded-full bg-kraft overflow-hidden"><div className={`h-full ${over ? "bg-warn" : "bg-moss"}`} style={{ width: `${Math.min(100, (val / max) * 100)}%` }} /></div>
   );
-  const limit = lbs / truck.maxLbs >= units / truck.spots ? "weight" : "space";
+  const limit = lbs / truck.maxLbs >= used / truck.spots ? "weight" : "space";
   return (
     <div className="grid sm:grid-cols-2 gap-3">
       <div className="card p-4">
@@ -394,17 +397,52 @@ function TruckGauge({ units, lbs, truck, overSpots, overWeight }) {
         <div className="text-xs mt-1.5 text-faint">{overWeight ? `${num(lbs - truck.maxLbs)} lbs over` : `${num(truck.maxLbs - lbs)} lbs of room`}{limit === "weight" && units > 0 ? " · weight is the limit" : ""}</div>
       </div>
       <div className="card p-4">
-        <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Spots</span><span className={overSpots ? "text-warn font-bold" : "text-faint"}>{units} / {truck.spots} units</span></div>
-        {bar(units, truck.spots, overSpots)}
-        <div className="text-xs mt-1.5 text-faint">{overSpots ? `${units - truck.spots} units won't fit` : `${truck.spots - units} spots open`}{limit === "space" && units > 0 ? " · space is the limit" : ""}</div>
+        <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Spots</span><span className={overSpots ? "text-warn font-bold" : "text-faint"}>{used} / {truck.spots} spots{used !== units ? ` · ${units} units` : ""}</span></div>
+        {bar(used, truck.spots, overSpots)}
+        <div className="text-xs mt-1.5 text-faint">{overSpots ? `${used - truck.spots} spots too many` : `${truck.spots - used} spots open`}{limit === "space" && units > 0 ? " · space is the limit" : ""}</div>
       </div>
     </div>
   );
 }
 
+/* Deck space per unit. Standard units fill one spot; longer material runs
+   down the trailer and covers that many courses in the same position. */
+const SPANS = [
+  { n: 1, label: "Standard length" },
+  { n: 2, label: "Long: 2 spots each" },
+  { n: 3, label: "Extra long: 3 spots each" },
+  { n: 4, label: "Extra long: 4 spots each" },
+];
+const spanOf = (r) => Math.max(1, Math.round(Number(r.spotsPerUnit) || 1));
+
+/* Fill the truck in pickup order, nose first. Each unit takes the first
+   position that has room for its whole length. Returns the deck, one cell per
+   spot (course * perCourse + position), and how many spots didn't fit. */
+function placeOnDeck(order, live, truck) {
+  const courses = truck.courses || 8;
+  const per = truck.perCourse || 4;
+  const cells = Array(courses * per).fill(null);
+  let overflow = 0;
+  order.forEach((s) => live.filter((r) => r.supplierId === s.id).forEach((r) => {
+    const len = spanOf(r);
+    for (let u = 0; u < Number(r.units); u++) {
+      let spot = null;
+      for (let c = 0; c + len <= courses && !spot; c++) {
+        for (let p = 0; p < per && !spot; p++) {
+          if (Array.from({ length: len }, (_, k) => cells[(c + k) * per + p]).every((x) => !x)) spot = { c, p };
+        }
+      }
+      if (!spot) { overflow += len; continue; }
+      for (let k = 0; k < len; k++) cells[(spot.c + k) * per + spot.p] = { sid: s.id, label: r.size, first: k === 0, last: k === len - 1 };
+    }
+  }));
+  return { cells, overflow };
+}
+
 /* 8 courses down the trailer, each 2 units wide and 2 high. Shown from the
-   side as columns, with the two widths stacked as pairs. */
-function TruckPicture({ spots, truck, colorOf }) {
+   side as columns, with the two widths stacked as pairs. A long unit's extra
+   spots show in its color, faded and unlabeled, in the courses behind it. */
+function TruckPicture({ deck, truck, colorOf }) {
   const courses = truck.courses || 8;
   const per = truck.perCourse || 4;
   return (
@@ -412,16 +450,17 @@ function TruckPicture({ spots, truck, colorOf }) {
       {Array.from({ length: courses }, (_, c) => (
         <div key={c} className="grid grid-cols-2 grid-rows-2 gap-0.5 flex-1 min-w-10">
           {Array.from({ length: per }, (_, i) => {
-            const s = spots[c * per + i];
+            const s = deck.cells[c * per + i];
             return (
-              <div key={i} className="h-9 rounded-sm flex items-center justify-center text-[10px] font-bold text-white" style={{ background: s ? colorOf(s.sid) : "#ece6d9" }}>
-                {s ? s.label : ""}
+              <div key={i} className="h-9 rounded-sm flex items-center justify-center text-[10px] font-bold text-white"
+                style={{ background: s ? colorOf(s.sid) : "#ece6d9", opacity: s && !s.first ? 0.55 : 1 }}>
+                {s && s.first ? s.label : ""}
               </div>
             );
           })}
         </div>
       ))}
-      {spots.length > courses * per && <div className="self-center text-xs font-bold text-warn px-1">+{spots.length - courses * per}</div>}
+      {deck.overflow > 0 && <div className="self-center text-xs font-bold text-warn px-1">+{deck.overflow}</div>}
     </div>
   );
 }
@@ -448,13 +487,16 @@ function BrokerEmail({ t, order, live, shop, brokers, current, lbs, units, onClo
     lines.push(`Address: ${v?.pv.pickup_address || "TBD"}`);
     if (v?.contact || v?.phone) lines.push(`Contact: ${[v?.contact, formatPhone(v?.phone)].filter(Boolean).join(" ")}`);
     if (v?.pv.hours) lines.push(`Hours: ${v.pv.hours}`);
-    lines.push(`Load: ${mine.map((r) => `${r.units} units ${r.size}`).join(", ")}, about ${num(w)} lbs`);
+    lines.push(`Load: ${mine.map((r) => `${r.units} units ${r.size}${spanOf(r) > 1 ? ` (long, ${spanOf(r)} spots each)` : ""}`).join(", ")}, about ${num(w)} lbs`);
     if (v?.pv.dock_notes) lines.push(`Notes: ${v.pv.dock_notes}`);
     lines.push("");
   });
   lines.push(`DELIVER TO: ${shop.address}`);
   lines.push("");
-  lines.push(`Total: ${units} units, about ${num(lbs)} lbs. Lumber on standard units, double stacked, 53 ft trailer.`);
+  const hasLong = live.some((r) => spanOf(r) > 1);
+  lines.push(hasLong
+    ? `Total: ${units} units, about ${num(lbs)} lbs. Lumber on units, some long, double stacked, 53 ft trailer.`
+    : `Total: ${units} units, about ${num(lbs)} lbs. Lumber on standard units, double stacked, 53 ft trailer.`);
   if (t.notes) lines.push(t.notes);
   lines.push("");
   lines.push("Let me know the rate and timing.");

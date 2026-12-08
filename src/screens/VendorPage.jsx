@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { AlertTriangle, Camera, Check, Loader2, Truck, X, Trash2, Clock, Recycle, BookOpen, Receipt, Tag, Boxes } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Camera, Check, Loader2, X, Trash2, Clock, Recycle, BookOpen, Receipt, Tag, Boxes } from "lucide-react";
 import { money, num, longDate, formatPhone, telHref } from "../lib/format";
 import { shrink } from "../lib/photos";
 import { STOCK_KEYS, stockLabel } from "../lib/vendorPage";
@@ -89,8 +89,6 @@ export function VendorView({ data: initial, save, preview, backHref }) {
           </div>
         </div>
 
-        <Pickup data={data} send={send} busy={busy} />
-
         <div className="grid grid-cols-2 gap-2">
           <Tile tone="dark" label={`Earned in ${s.year.label}`} value={money(s.year.earned)} sub={`${s.year.pickups} pickup${s.year.pickups === 1 ? "" : "s"}, ${num(s.year.boards)} boards`} />
           <Tile tone="dark" label="Earned all time" value={money(s.all.earned)} sub={`${s.all.pickups} pickup${s.all.pickups === 1 ? "" : "s"}, ${num(s.all.boards)} boards`} />
@@ -115,48 +113,22 @@ export function VendorView({ data: initial, save, preview, backHref }) {
   );
 }
 
-function Pickup({ data, send, busy }) {
-  const np = data.nextPickup;
-  const ready = data.ready;
-  return (
-    <section className={`rounded-xl p-4 ${np ? "bg-moss text-white" : "bg-white border border-kraft"}`}>
-      <div className="flex items-start gap-3">
-        <Truck size={22} className="shrink-0 mt-0.5" />
-        <div className="flex-1 min-w-0">
-          {np ? (
-            <>
-              <div className="text-xs font-mono tracking-wider opacity-80">NEXT PICKUP</div>
-              <div className="text-lg font-extrabold">{longDate(np.date)}</div>
-              <div className="text-sm opacity-90">About {np.units} unit{np.units === 1 ? "" : "s"}. We'll confirm the time before the truck heads your way.</div>
-            </>
-          ) : (
-            <>
-              <div className="font-bold">No pickup scheduled yet</div>
-              <div className="text-sm text-faint">Tell us when you have a load ready and we'll get you on a truck.</div>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="mt-3">
-        {ready ? (
-          <div className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${np ? "bg-white/15" : "bg-moss-light text-moss"}`}>
-            <span><Check size={14} className="inline -mt-0.5" /> You told us you're ready for pickup ({sd(ready.at)}).</span>
-            <button className="underline text-xs shrink-0" disabled={busy} onClick={() => send({ action: "ready", on: false }, "Got it. Not ready yet.")}>Undo</button>
-          </div>
-        ) : (
-          <button className={`btn-big w-full ${np ? "bg-white text-moss" : "bg-redwood text-white"}`} disabled={busy}
-            onClick={() => send({ action: "ready", on: true }, "Thanks! We'll be in touch to set up a pickup.")}>
-            I have a load ready for pickup
-          </button>
-        )}
-      </div>
-    </section>
-  );
-}
-
 function CountForm({ data, send, busy }) {
-  const blank = { stock: {}, partials: [], readyBy: "", notes: "", ready: false, photos: [] };
-  const [f, setF] = useState(blank);
+  const blank = { stock: {}, partials: [], readyBy: "", notes: "", photos: [] };
+  /* What they've typed is kept on their phone until it's saved, so closing
+     the page or losing signal doesn't lose a count. Photos are too big to
+     keep this way. */
+  const draftKey = `gnws-vendor-count-${data.id}`;
+  const [f, setF] = useState(() => {
+    try { const d = JSON.parse(localStorage.getItem(draftKey) || "null"); return d ? { ...blank, ...d, photos: [] } : blank; } catch { return blank; }
+  });
+  useEffect(() => {
+    try {
+      const { photos, ...rest } = f; // eslint-disable-line no-unused-vars
+      const empty = !Object.values(rest.stock).some((x) => x !== "") && !rest.partials.length && !rest.readyBy && !rest.notes;
+      if (empty) localStorage.removeItem(draftKey); else localStorage.setItem(draftKey, JSON.stringify(rest));
+    } catch { /* private browsing: no draft, still works */ }
+  }, [f, draftKey]);
   const [shrinking, setShrinking] = useState(0);
   const value = STOCK_KEYS.reduce((sum, k) => sum + (Number(f.stock[k]) || 0) * (data.unitValues[k] || 0), 0)
     + f.partials.reduce((sum, p) => sum + (Number(p.boards) || 0) * (data.boardValues[p.key] || 0), 0);
@@ -168,9 +140,11 @@ function CountForm({ data, send, busy }) {
     }
   };
   const submit = async () => {
-    const ok = await send({ action: "count", ...f }, "Count sent. Thank you!");
+    const ok = await send({ action: "count", ...f }, "Count saved. Thank you!");
     if (ok) setF(blank);
   };
+  // Enter (or Go) on the keyboard saves too.
+  const onEnter = (e) => { if (e.key === "Enter" && any && !busy && !shrinking) { e.preventDefault(); e.currentTarget.blur(); submit(); } };
   const any = STOCK_KEYS.some((k) => Number(f.stock[k]) > 0) || f.partials.some((p) => Number(p.boards) > 0) || f.notes.trim() || f.photos.length;
   return (
     <Card icon={Boxes} title="Send us your count">
@@ -180,7 +154,7 @@ function CountForm({ data, send, busy }) {
           <label key={k} className="block">
             <span className="text-xs font-semibold">{stockLabel(k)}</span>
             <div className="flex items-center gap-2">
-              <input type="number" inputMode="numeric" min="0" className="field py-2" value={f.stock[k] ?? ""} placeholder="0"
+              <input type="number" inputMode="numeric" enterKeyHint="done" min="0" className="field py-2" value={f.stock[k] ?? ""} placeholder="0" onKeyDown={onEnter}
                 onChange={(e) => setF({ ...f, stock: { ...f.stock, [k]: e.target.value } })} />
               <span className="text-[11px] text-faint whitespace-nowrap">units</span>
             </div>
@@ -196,7 +170,7 @@ function CountForm({ data, send, busy }) {
               <select className="field py-2 flex-1 min-w-0" value={p.key} onChange={(e) => setPartial(i, { key: e.target.value })}>
                 {STOCK_KEYS.map((k) => <option key={k} value={k}>{stockLabel(k)}</option>)}
               </select>
-              <input type="number" inputMode="numeric" min="0" className="field py-2 w-24" placeholder="Boards" value={p.boards}
+              <input type="number" inputMode="numeric" enterKeyHint="done" min="0" className="field py-2 w-24" placeholder="Boards" value={p.boards} onKeyDown={onEnter}
                 onChange={(e) => setPartial(i, { boards: e.target.value })} />
               <button aria-label="Remove line" className="text-faint" onClick={() => setF((x) => ({ ...x, partials: x.partials.filter((_, j) => j !== i) }))}><X size={16} /></button>
             </div>
@@ -235,14 +209,10 @@ function CountForm({ data, send, busy }) {
           )}
         </div>
       </div>
-      {!data.ready && (
-        <label className="flex items-center gap-2 mt-3 text-sm">
-          <input type="checkbox" checked={f.ready} onChange={(e) => setF({ ...f, ready: e.target.checked })} /> This is ready for pickup now
-        </label>
-      )}
       <button className="btn-big w-full bg-redwood text-white mt-3 disabled:opacity-40" disabled={busy || shrinking > 0 || !any} onClick={submit}>
-        {busy ? "Sending…" : "Send count"}
+        {busy ? "Saving…" : "Save count"}
       </button>
+      {any && <div className="text-[11px] text-faint text-center mt-1.5">We don't see it until you press Save count. What you've typed stays here if you leave.</div>}
     </Card>
   );
 }

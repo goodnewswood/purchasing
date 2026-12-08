@@ -3,7 +3,7 @@ import { Check, Copy, Store } from "lucide-react";
 import { useData } from "../store.jsx";
 import { sb } from "../lib/db";
 import { newDriverToken } from "../lib/driver.js";
-import { VENDOR_PREFIX, VENDOR_WORK_PREFIX, vendorLinksFor, vendorWorkFor, vendorData } from "../lib/vendorPage.js";
+import { VENDOR_PREFIX, VENDOR_WORK_PREFIX, vendorLinksFor, vendorWorkFor, vendorData, vendorContact } from "../lib/vendorPage.js";
 import { formatPhone } from "../lib/format";
 import { Section, Btn } from "../ui.jsx";
 import { VendorView } from "./VendorPage.jsx";
@@ -24,15 +24,13 @@ export default function VendorPagePanel({ v }) {
   const link = links.find((l) => l.active);
   const work = vendorWorkFor(settings, v.id);
   const url = link ? `${location.origin}/vendor.html?t=${link.token}` : "";
-  const contacts = settings.deliveryContacts || [];
-  // Start on the vendor's point of contact when they're in the delivery contacts list.
-  const [pick, setPick] = useState(() => String(Math.max(0, contacts.findIndex((c) => (c.name || "").toLowerCase() === (v.accountOwner || "").toLowerCase()))));
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const run = async (fn) => { setBusy(true); try { await fn(); } finally { setBusy(false); } };
-  const contactName = (c) => [c?.name, c?.phone && formatPhone(c.phone)].filter(Boolean).join(", ");
+  // Their page says "Questions? Call ..." with the point of contact picked on this profile.
+  const who = vendorContact(v, settings, null);
 
-  const make = () => run(() => saveSetting(VENDOR_PREFIX + newDriverToken(), { supplierId: v.id, active: true, createdAt: new Date().toISOString(), contact: contacts[Number(pick)] || null }));
+  const make = () => run(() => saveSetting(VENDOR_PREFIX + newDriverToken(), { supplierId: v.id, active: true, createdAt: new Date().toISOString() }));
   const turnOff = () => {
     if (!confirm(`Turn off ${v.name}'s page? The link stops working right away. What they entered stays.`)) return;
     run(async () => saveSetting(VENDOR_PREFIX + link.token, { ...(await fresh(VENDOR_PREFIX + link.token)), active: false, offAt: new Date().toISOString() }));
@@ -51,17 +49,14 @@ export default function VendorPagePanel({ v }) {
             <button className="text-xs underline shrink-0" onClick={clearReady} disabled={busy}>Clear</button>
           </div>
         )}
+        <div className={`text-xs ${who?.phone ? "text-faint" : "text-warn"}`}>
+          {!who ? "Pick \"Our point of contact\" under Contacts so their page says who to call."
+            : who.phone ? <>Their page says: Questions? Call {who.name}, {formatPhone(who.phone)}.</>
+              : <>Add {who.name}'s phone in Settings, Points of contact, so it shows on their page.</>}
+        </div>
         {!link ? (
           <div className="space-y-2">
             <p className="text-xs text-faint">A private page for {v.name}: send a count with photos, see their prices, what it's worth, pickups, payments and their own numbers. Nothing about other vendors.</p>
-            {contacts.length > 0 && (
-              <label className="flex items-center gap-2">
-                <span className="text-faint">Their contact here</span>
-                <select className="field py-1.5 w-auto" value={pick} onChange={(e) => setPick(e.target.value)}>
-                  {contacts.map((c, i) => <option key={i} value={String(i)}>{contactName(c)}</option>)}
-                </select>
-              </label>
-            )}
             <div className="flex flex-wrap items-center gap-3">
               <Btn kind="primary" onClick={make} disabled={busy}><Store size={14} /> Make vendor link</Btn>
               <a className="text-xs underline text-faint" href={`#/vendors/${v.id}/page`}>See what they'll see</a>
@@ -77,7 +72,7 @@ export default function VendorPagePanel({ v }) {
               <a href={`#/vendors/${v.id}/page`}><Btn kind="soft">Preview</Btn></a>
             </div>
             <div className="text-xs text-faint">
-              Made {when(link.createdAt)}{link.contact?.name ? `, they call ${link.contact.name}` : ""}. {link.openedAt ? <>First opened {when(link.openedAt)}, last looked {when(link.lastSeenAt)}.</> : <b className="text-warn">Not opened yet.</b>}
+              Made {when(link.createdAt)}. {link.openedAt ? <>First opened {when(link.openedAt)}, last looked {when(link.lastSeenAt)}.</> : <b className="text-warn">Not opened yet.</b>}
             </div>
           </div>
         )}

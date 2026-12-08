@@ -26,6 +26,17 @@ export const stockSize = (k) => String(k).replace(/P$/, "");
 export const stockFinish = (k) => (/P$/.test(k) ? "painted" : "natural");
 export const stockLabel = (k) => `${sizeOf(stockSize(k)).label}${/P$/.test(k) ? " painted" : ""}`;
 
+// Who can be a vendor's point of contact on our side. Their phone numbers
+// are saved in Settings (pointPhones), not here, since this code is public.
+export const POINTS = ["Leo", "Michael", "Ero"];
+
+// Who a vendor calls with questions: their point of contact, else whoever the link names.
+export function vendorContact(supplier, settings, fallback) {
+  const owner = String(supplier?.accountOwner || "").trim();
+  if (owner) return { name: owner, phone: settings?.pointPhones?.[owner] || null };
+  return fallback ? { name: fallback.name || null, phone: fallback.phone || null } : null;
+}
+
 // Landfill fee per ton when nobody has set one. Only used for the "kept out of the dump" estimate.
 export const DEFAULT_DUMP_RATE = 100;
 const DEFAULT_BF_PER_BOARD = 3.25; // a mix of 1x6 and 1x8 at 5 and 6 ft
@@ -136,7 +147,7 @@ export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks
     id,
     name: supplier.name || "Vendor",
     today: day,
-    contact: contact ? { name: contact.name || null, phone: contact.phone || null } : null,
+    contact: vendorContact(supplier, settings, contact),
     // How we pay them (Check, Zelle, ...), from their vendor record.
     payMethod: supplier.payMethod || null,
     prices,

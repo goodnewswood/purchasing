@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { useData } from "../store.jsx";
 import { brokerList } from "../lib/brokers";
+import { POINTS } from "../lib/vendorPage";
 import { PageHeader, Section, Field, Btn } from "../ui.jsx";
 
 function SettingForm({ title, keyName, fields, help }) {
@@ -102,6 +103,29 @@ function DeliveryContacts() {
   );
 }
 
+/* The phone vendors see on their page for each point of contact. Kept here,
+   not in the code, because the code is public. */
+function PointPhones() {
+  const { settings, saveSetting } = useData();
+  const [v, setV] = useState(() => ({ ...(settings.pointPhones || {}) }));
+  const [saved, setSaved] = useState(false);
+  const save = async () => {
+    await saveSetting("pointPhones", Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x || "").trim()]).filter(([, x]) => x)));
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1500);
+  };
+  return (
+    <Section title="Points of contact" action={<Btn kind="primary" onClick={save}>{saved ? <><Check size={14} /> Saved</> : "Save"}</Btn>}>
+      <p className="text-xs text-faint mb-3">Each vendor's profile picks one of these as our point of contact. Their vendor page says "Questions? Call" that person at this number. Two people can share a number.</p>
+      <div className="grid sm:grid-cols-3 gap-3">
+        {POINTS.map((n) => (
+          <Field key={n} label={`${n}'s phone`}><input className="field" type="tel" value={v[n] ?? ""} onChange={(e) => setV({ ...v, [n]: e.target.value })} /></Field>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 const BROKER_FIELDS = [{ key: "name", label: "Name" }, { key: "company", label: "Company" }, { key: "email", label: "Email" }, { key: "phone", label: "Phone" }];
 
 function Brokers() {
@@ -148,6 +172,7 @@ export default function Settings() {
       <PageHeader title="Settings" />
       <Brokers />
       <DeliveryContacts />
+      <PointPhones />
       <SettingForm title="Truck" keyName="truck" help="Nominal limits for a 53 ft trailer. Wet factor multiplies the weight of any line marked wet, so 1.3 means 30% heavier."
         fields={[
           { key: "maxLbs", label: "Max weight (lbs)", type: "number" }, { key: "spots", label: "Unit spots", type: "number" },

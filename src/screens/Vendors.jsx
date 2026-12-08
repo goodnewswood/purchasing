@@ -9,7 +9,7 @@ import { go } from "../lib/nav";
 import { poGoods } from "../lib/po";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import VendorPagePanel from "./VendorPagePanel.jsx";
-import { vendorWorkFor } from "../lib/vendorPage.js";
+import { vendorWorkFor, POINTS } from "../lib/vendorPage.js";
 
 export default function Vendors({ id, me }) {
   return id ? <VendorDetail id={id} me={me} /> : <VendorList />;
@@ -497,9 +497,6 @@ function PriceGrid({ vendor, onSave }) {
     </Section>
   );
 }
-
-// Who can be a vendor's point of contact on our side.
-const POINTS = ["Leo", "Michael", "Ero"];
 
 const KINDS = [{ id: "call", label: "Call" }, { id: "text", label: "Text" }, { id: "visit", label: "Visit" }, { id: "email", label: "Email" }, { id: "note", label: "Note" }];
 

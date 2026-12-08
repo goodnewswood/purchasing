@@ -38,7 +38,7 @@ async function view(link) {
     sb.from("pur_checks").select("*").eq("supplier_id", id),
     sb.from("pur_activities").select("*").eq("supplier_id", id),
     sb.from("pur_truckloads").select("id,number,date,status,picks"),
-    sb.from("pur_settings").select("key,value").in("key", ["truck", "vendorGuide", VENDOR_WORK_PREFIX + id]),
+    sb.from("pur_settings").select("key,value").in("key", ["truck", "vendorGuide", "pointPhones", VENDOR_WORK_PREFIX + id]),
   ]);
   const bad = q.find((r) => r.error);
   if (bad) throw bad.error;

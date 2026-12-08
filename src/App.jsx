@@ -8,6 +8,7 @@ import History from "./screens/History.jsx";
 import Checks from "./screens/Checks.jsx";
 import Settings from "./screens/Settings.jsx";
 import PO from "./screens/PO.jsx";
+import Driver from "./screens/Driver.jsx";
 // Charts are a big download, so Reports loads only when opened.
 const Reports = lazy(() => import("./screens/Reports.jsx"));
 
@@ -84,6 +85,9 @@ export default function App() {
       </div>
     );
   }
+
+  // The driver's page stands alone, full screen on a phone, with none of the office menus.
+  if (section === "truckloads" && id && sub === "driver") return <Driver id={id} />;
 
   const screen = {
     home: <Home me={me} />,

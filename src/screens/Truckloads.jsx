@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer } from "lucide-react";
+import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone } from "lucide-react";
 import { useData } from "../store.jsx";
 import { SIZES, FINISHES, sizeOf, finishLabel, priceFor, lineBf, lineBoards, lineLbs, lineCost, skuFor, tierLabel } from "../lib/catalog";
 import { bestRoute, mapsLink, miles } from "../lib/route";
@@ -193,6 +193,7 @@ function Builder({ id }) {
 
       <PageHeader title={<span className="flex items-center gap-3">Truckload <span className="font-mono text-lg text-faint">{t.number}</span></span>} sub={t.date ? longDate(t.date) : "No pickup date yet"}>
         {existing && <Btn onClick={() => go(`truckloads/${existing.id}/bol`)} disabled={dirty} title={dirty ? "Save first" : "Print bill of lading"}><Printer size={14} /> BOL</Btn>}
+        {existing && <Btn onClick={() => go(`truckloads/${existing.id}/driver`)} disabled={dirty} title={dirty ? "Save first" : "See the driver's phone page"}><Smartphone size={14} /> Driver view</Btn>}
         {existing && <Btn onClick={() => { if (confirm("Delete this truckload? POs already created stay.")) { deleteTruckload(existing.id); go("truckloads"); } }}><Trash2 size={14} /></Btn>}
         <Btn kind={dirty ? "primary" : "ghost"} onClick={() => persist()} disabled={saving || live.length === 0}><Save size={14} /> {dirty ? "Save" : "Saved"}</Btn>
       </PageHeader>

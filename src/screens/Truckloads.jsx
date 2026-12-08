@@ -7,6 +7,8 @@ import { money, num, shortDate, longDate, formatPhone } from "../lib/format";
 import { today, uid, nextNumber } from "../lib/db";
 import { go } from "../lib/nav";
 import { brokerList } from "../lib/brokers";
+import { sb } from "../lib/db";
+import { DRIVER_PREFIX, newDriverToken, driverLinksFor } from "../lib/driver";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import BOL from "./BOL.jsx";
 
@@ -351,6 +353,8 @@ function Builder({ id }) {
         </Section>
       </div>
 
+      {existing && <DriverPanel t={existing} live={live} order={order} dirty={dirty} />}
+
       <div className="rounded-xl bg-ink text-white p-5">
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
           <Num label="Board feet" value={num(bf)} />
@@ -493,6 +497,127 @@ function TruckPicture({ deck, truck, colorOf }) {
       ))}
       {deck.overflow > 0 && <div className="self-center text-xs font-bold text-warn px-1">+{deck.overflow}</div>}
     </div>
+  );
+}
+
+/* ---------------- Driver link and progress ---------------- */
+
+const at = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/* Make the private link the driver opens on his phone, and watch what he
+   records at each stop: counts, photos and the vendor's signature. */
+function DriverPanel({ t, live, order, dirty }) {
+  const { settings, saveSetting, reload } = useData();
+  const links = driverLinksFor(settings, t.id);
+  const link = links.find((l) => l.active);
+  const shown = link || links[0];
+  const url = link ? `${location.origin}/driver.html?t=${link.token}` : "";
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const make = async () => {
+    setBusy(true);
+    try { await saveSetting(DRIVER_PREFIX + newDriverToken(), { truckId: t.id, active: true, createdAt: new Date().toISOString(), progress: {} }); }
+    finally { setBusy(false); }
+  };
+  const turnOff = async () => {
+    if (!confirm("Turn off this driver link? It stops working right away. What he recorded stays here.")) return;
+    setBusy(true);
+    try {
+      // Read it fresh so the driver's latest saves aren't written over.
+      const { data } = await sb.from("pur_settings").select("value").eq("key", DRIVER_PREFIX + link.token).maybeSingle();
+      await saveSetting(DRIVER_PREFIX + link.token, { ...(data?.value || {}), active: false, offAt: new Date().toISOString() });
+    } finally { setBusy(false); }
+  };
+  const refresh = async () => { setRefreshing(true); try { await reload(); } finally { setRefreshing(false); } };
+
+  const progress = shown?.progress || {};
+  const ids = order.map((s) => s.id);
+  const runOrder = progress.order ? [...progress.order.filter((x) => ids.includes(x)), ...ids.filter((x) => !progress.order.includes(x))] : ids;
+  const flags = live.filter((r) => {
+    const got = progress.stops?.[r.supplierId]?.loaded?.[r.key];
+    return got !== undefined && got !== "" && Number(got) !== Number(r.units);
+  });
+  const doneCount = runOrder.filter((sid) => progress.stops?.[sid]?.doneAt).length;
+
+  return (
+    <Section title={<span className="flex items-center gap-2"><Smartphone size={16} /> Driver</span>}
+      action={shown && <Btn kind="soft" onClick={refresh} disabled={refreshing}>{refreshing ? "Checking…" : "Check for updates"}</Btn>}>
+      {!link ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Btn kind="primary" onClick={make} disabled={busy || dirty} title={dirty ? "Save the truck first" : ""}><Smartphone size={14} /> Make driver link</Btn>
+          <span className="text-xs text-faint">A private page for the driver's phone with this truck's stops, and nothing else. No prices.</span>
+          <a className="text-xs underline text-faint" href={`#/truckloads/${t.id}/driver`}>See what he'll see</a>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input readOnly className="field font-mono text-xs flex-1 min-w-64" value={url} onFocus={(e) => e.target.select()} />
+            <Btn onClick={async () => { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy link"}</Btn>
+            <a href={`sms:?&body=${encodeURIComponent(`Your pickup run for Good News Wood Salvation, truck ${t.number}: ${url}`)}`}><Btn>Text it</Btn></a>
+            <Btn onClick={turnOff} disabled={busy}>Turn off</Btn>
+          </div>
+          <div className="text-xs text-faint">Made {at(link.createdAt)}. Anyone with this link sees this truck's stops, so send it only to the driver. Changes to the truck show on his page next time it loads.</div>
+        </div>
+      )}
+
+      {shown && (progress.updatedAt || !link) && (
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="font-semibold">{doneCount} of {runOrder.length} stops done</span>
+            {progress.updatedAt && <span className="text-faint">Last update {at(progress.updatedAt)}</span>}
+            {progress.order && <Pill tone="gold">Driver changed the order</Pill>}
+            {flags.length > 0 && <Pill tone="warn">{flags.length} line{flags.length === 1 ? "" : "s"} different from the plan</Pill>}
+            {!link && <span className="text-faint">Link turned off{shown.offAt ? ` ${at(shown.offAt)}` : ""}</span>}
+          </div>
+          {runOrder.map((sid, i) => {
+            const stop = order.find((s) => s.id === sid);
+            const p = progress.stops?.[sid] || {};
+            const lines = live.filter((r) => r.supplierId === sid);
+            return (
+              <div key={sid} className="rounded-lg border border-kraft p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`h-6 w-6 rounded-full text-white text-xs font-bold flex items-center justify-center ${p.doneAt ? "bg-moss" : "bg-kraft-dark"}`}>{p.doneAt ? <Check size={13} /> : i + 1}</span>
+                  <span className="font-semibold">{stop?.name}</span>
+                  <span className="text-xs text-faint">
+                    {p.doneAt ? `Loaded ${at(p.doneAt)}` : p.textedAt ? `On his way, texted them ${at(p.textedAt)}` : "Not yet"}
+                  </span>
+                </div>
+                <div className="mt-2 space-y-0.5 text-sm">
+                  {lines.map((r) => {
+                    const got = p.loaded?.[r.key];
+                    const counted = got !== undefined && got !== "";
+                    const d = counted ? Number(got) - Number(r.units) : 0;
+                    return (
+                      <div key={r.key} className="flex gap-3">
+                        <span className="w-28">{r.size}{r.desc ? ` · ${r.desc}` : ""}</span>
+                        <span className="text-faint">Planned {r.units}</span>
+                        <span className={d ? "text-warn font-semibold" : ""}>{counted ? `Loaded ${got}${d ? ` (${d < 0 ? `${-d} short` : `${d} extra`})` : ""}` : p.doneAt ? `Loaded ${r.units}` : ""}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {(p.photos?.length > 0 || p.sig) && (
+                  <div className="flex flex-wrap items-end gap-2 mt-2">
+                    {(p.photos || []).map((ph, j) => (
+                      <a key={ph.url} href={ph.url} target="_blank" rel="noreferrer"><img src={ph.url} alt={`Load photo ${j + 1}`} className="h-16 w-16 rounded-md object-cover" /></a>
+                    ))}
+                    {p.sig && (
+                      <a href={p.sig} target="_blank" rel="noreferrer" className="ml-auto text-right">
+                        <img src={p.sig} alt="Vendor signature" className="h-14 rounded-md border border-kraft bg-paper" />
+                        <div className="text-[11px] text-faint">Signed by {p.signer || "vendor"}</div>
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {flags.length > 0 && <div className="text-xs text-warn">The POs weren't changed. Fix the counts on the POs by hand if the vendor should be paid for a different amount.</div>}
+        </div>
+      )}
+    </Section>
   );
 }
 

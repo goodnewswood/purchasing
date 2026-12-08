@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MapPin, Navigation, Phone, MessageSquare, Camera, Check, Printer, ChevronDown, AlertTriangle, Route, X, ArrowUp, ArrowDown, Loader2 } from "lucide-react";
 import { mapsLink, miles } from "../lib/route";
 import { num, longDate, formatPhone } from "../lib/format";
+import { shrink } from "../lib/photos";
 
 /* What the truck driver sees on his phone: the stops in order, how to reach
    each vendor, what to load, photos, and the bill of lading for the vendor to
@@ -34,24 +35,6 @@ function CityTag({ address }) {
   return city ? <span className="shrink-0 rounded-full bg-kraft/50 px-2 py-0.5 text-[11px] font-semibold text-ink">{city}</span> : null;
 }
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-/* Phone photos are several megabytes. Shrink to 1600 px on the long side as a
-   JPEG before sending, which is plenty to see a load and quick on one bar. */
-function shrink(file) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const c = document.createElement("canvas");
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src);
-      resolve(c.toDataURL("image/jpeg", 0.75));
-    };
-    img.onerror = reject;
-    img.src = URL.createObjectURL(file);
-  });
-}
 
 /* data: the driver view of the truck (src/lib/driver.js). progress: what's been
    saved so far. save(body): sends one change and resolves to {progress, url};

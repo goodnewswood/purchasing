@@ -159,6 +159,10 @@ export default function Settings() {
           { key: "directions", label: "Directions for drivers, one step per line", type: "textarea", wide: true, placeholder: "Turn off the highway at the second gravel road, not the first\nGo through the green gate and keep left\nUnload by the big barn" }]} />
       <SettingForm title="Checks" keyName="checks" help="Offsets nudge everything printed on the check, in inches. Positive moves right and down. Print the test page from the Checks screen to dial it in."
         fields={[{ key: "nextNumber", label: "Next check number", type: "number" }, { key: "offsetX", label: "Offset right (in)", type: "number", step: "0.01" }, { key: "offsetY", label: "Offset down (in)", type: "number", step: "0.01" }]} />
+      <SettingForm title="Vendor page" keyName="vendorGuide" help="Shown on every vendor's private page. One point per line. Boards per unit for each size are listed automatically."
+        fields={[{ key: "buy", label: "What we buy", type: "textarea", wide: true, placeholder: "Redwood fence boards, 1x6 and 1x8, 5 and 6 ft\nNo rot, no nails left in\nPainted is fine, kept separate" },
+          { key: "units", label: "How to build a unit", type: "textarea", wide: true, placeholder: "6 inch: rows of 8 boards across\n8 inch: rows of 6 boards across\nStickers every 2 ft, strap both ends" },
+          { key: "dumpRate", label: "Dump fee per ton ($), until a vendor sets their own", type: "number" }]} />
       <Zones />
     </div>
   );

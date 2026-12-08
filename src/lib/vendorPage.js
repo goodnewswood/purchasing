@@ -1,0 +1,158 @@
+import { SIZES, FINISHES, sizeOf, priceFor } from "./catalog.js";
+import { poGoods, poBoards } from "./po.js";
+
+/* The vendor's own page and the office preview both build the vendor's view
+   here, so they always match. A vendor only ever gets their own prices,
+   counts, pickups and payments. Nothing about other vendors, freight or
+   what we sell for. */
+
+// A vendor link is a pur_settings row keyed "vendor:<token>".
+export const VENDOR_PREFIX = "vendor:";
+// What the vendor enters on their page (hours, costs, counts with photos,
+// ready for pickup) lives in one row per vendor, so a new link keeps it.
+export const VENDOR_WORK_PREFIX = "vendorwork:";
+
+export function vendorLinksFor(settings, supplierId) {
+  return Object.entries(settings || {})
+    .filter(([k, v]) => k.startsWith(VENDOR_PREFIX) && v?.supplierId === supplierId)
+    .map(([k, v]) => ({ token: k.slice(VENDOR_PREFIX.length), ...v }))
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+export const vendorWorkFor = (settings, supplierId) => settings?.[VENDOR_WORK_PREFIX + supplierId] || {};
+
+// The same boxes we fill in when logging a call: units by size, P for painted.
+export const STOCK_KEYS = ["165", "166", "185", "186", "185P", "186P"];
+export const stockSize = (k) => String(k).replace(/P$/, "");
+export const stockFinish = (k) => (/P$/.test(k) ? "painted" : "natural");
+export const stockLabel = (k) => `${sizeOf(stockSize(k)).label}${/P$/.test(k) ? " painted" : ""}`;
+
+// Landfill fee per ton when nobody has set one. Only used for the "kept out of the dump" estimate.
+export const DEFAULT_DUMP_RATE = 100;
+const DEFAULT_BF_PER_BOARD = 3.25; // a mix of 1x6 and 1x8 at 5 and 6 ft
+
+const isPaid = (s) => /^paid/i.test(String(s || ""));
+const yearOf = (d) => String(d || "").slice(0, 4);
+
+// Board feet in a PO line, from the size code inside its SKU when there is one.
+function lineBf(l) {
+  const boards = (Number(l.boardCount) || 0) * (Number(l.copies) || 1);
+  const code = (String(l.sizeLabel || "").match(/\b(16[456]|18[456])/) || [])[1];
+  if (/doug|DF/i.test(l.sizeLabel || "")) return boards; // DF lines count board feet already
+  return boards * (code ? sizeOf(code).bfPerBoard : DEFAULT_BF_PER_BOARD);
+}
+
+/* inputs:
+   supplier: the shared vendor record; pv: its pur_vendors row
+   pos, purchases, checks, activities, truckloads: already narrowed to this vendor or not, either works
+   settings: needs truck, vendorGuide; work: the vendorwork row; contact: who they call */
+export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks = [], activities = [], truckloads = [], settings = {}, work = {}, contact = null, today }) {
+  const id = supplier.id;
+  const day = today || new Date().toISOString().slice(0, 10);
+  const year = day.slice(0, 4);
+  const lbsPerBf = Number(settings.truck?.lbsPerBf) || 1.5;
+
+  // Prices: every size and finish we have a price for, per board and per unit.
+  const prices = [];
+  SIZES.forEach((s) => FINISHES.forEach((f) => {
+    const p = priceFor(pv, s.code, f.id);
+    if (!p) return;
+    const perUnit = s.code === "DF" ? p * s.bfPerUnit : p * s.boardsPerUnit;
+    prices.push({ size: s.code, label: s.label, finish: f.label, perBoard: p, perUnit, per: s.code === "DF" ? "board foot" : "board", boardsPerUnit: s.boardsPerUnit });
+  }));
+
+  const unitValue = (k) => {
+    const s = sizeOf(stockSize(k));
+    return priceFor(pv, s.code, stockFinish(k)) * s.boardsPerUnit;
+  };
+  const valueOf = (stock) => Object.entries(stock || {}).reduce((sum, [k, n]) => sum + (Number(n) || 0) * unitValue(k), 0);
+
+  // Counts, newest first. A count sent from this page carries its photos.
+  const myActs = activities.filter((a) => a.supplier_id === id).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  const sent = work.counts || [];
+  const counts = myActs.filter((a) => a.stock && Object.values(a.stock).some((n) => Number(n) > 0)).slice(0, 25).map((a) => {
+    const mine = sent.find((c) => c.activityId === a.id);
+    return {
+      id: a.id, at: a.at, stock: a.stock, readyBy: a.restock_date || null, value: valueOf(a.stock),
+      fromYou: !!mine, notes: mine?.notes || null, photos: mine?.photos || [],
+    };
+  });
+  const latest = counts[0] || null;
+  const onHand = latest ? {
+    at: latest.at, readyBy: latest.readyBy, value: latest.value, photos: latest.photos,
+    lines: STOCK_KEYS.filter((k) => Number(latest.stock[k]) > 0).map((k) => ({ key: k, label: stockLabel(k), units: Number(latest.stock[k]), perUnit: unitValue(k), value: Number(latest.stock[k]) * unitValue(k) })),
+  } : null;
+
+  // Pickups: POs, plus rows from the old tracking sheet that never became a PO.
+  const myPOs = pos.filter((p) => p.supplierId === id && !p.archived);
+  const sheet = purchases.filter((p) => p.supplier_id === id && !myPOs.some((po) => p.cost != null && Math.abs(poGoods(po) - Number(p.cost)) < 1));
+  const pickups = [
+    ...myPOs.map((p) => ({
+      id: p.id, date: p.date || null, ref: p.number, boards: poBoards(p),
+      lbs: (p.lines || []).reduce((s, l) => s + lineBf(l), 0) * lbsPerBf,
+      detail: (p.lines || []).map((l) => `${l.copies || 1} × ${String(l.sizeLabel || "").replace(/\s*RAW$/i, "")}${l.finish && l.finish !== "natural" ? ` ${l.finish}` : ""}`).join(", "),
+      amount: poGoods(p), paid: isPaid(p.paymentStatus), paidVia: p.paidVia || null, coming: p.status === "ordered",
+    })),
+    ...sheet.map((p) => ({
+      id: p.id, date: p.date || null, ref: null, boards: Number(p.boards) || 0,
+      lbs: (Number(p.boards) || 0) * DEFAULT_BF_PER_BOARD * lbsPerBf,
+      detail: p.pricing || "", amount: Number(p.cost) || 0, paid: isPaid(p.payment_status), paidVia: p.paid_via || null, coming: false,
+    })),
+  ].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+
+  const payments = checks
+    .filter((c) => c.supplier_id === id && c.status !== "void")
+    .map((c) => ({ id: c.id, number: c.number, date: c.date, amount: Number(c.amount) || 0, memo: c.memo || "" }))
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+
+  // Money and wood, this year and all time. Orders not picked up yet don't count as earned.
+  const done = pickups.filter((p) => !p.coming);
+  const hours = (work.hours || []).map((h) => ({ ...h, hours: Number(h.hours) || 0 })).sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const wage = Number(work.wage) || 0;
+  const dumpRate = Number(work.dumpRate) || Number(settings.vendorGuide?.dumpRate) || DEFAULT_DUMP_RATE;
+  const tally = (list, hrs) => {
+    const earned = list.reduce((s, p) => s + p.amount, 0);
+    const boards = list.reduce((s, p) => s + p.boards, 0);
+    const tons = list.reduce((s, p) => s + p.lbs, 0) / 2000;
+    const h = hrs.reduce((s, x) => s + x.hours, 0);
+    const labor = h * wage;
+    return { earned, boards, pickups: list.length, tons, dumpSaved: tons * dumpRate, hours: h, labor, net: earned - labor, laborPerBoard: boards && labor ? labor / boards : null };
+  };
+  const stats = {
+    year: { label: year, ...tally(done.filter((p) => yearOf(p.date) === year), hours.filter((h) => yearOf(h.date) === year)) },
+    all: tally(done, hours),
+    owed: done.filter((p) => !p.paid).reduce((s, p) => s + p.amount, 0),
+    onHandValue: onHand?.value || 0,
+  };
+
+  // The next truck with a stop here, or an ordered PO with a pickup date.
+  const trucks = truckloads
+    .filter((t) => t.status !== "delivered" && t.status !== "picked_up" && t.date && t.date >= day && (t.picks || []).some((p) => p.supplierId === id && Number(p.units) > 0))
+    .map((t) => ({ date: t.date, ref: t.number, units: (t.picks || []).filter((p) => p.supplierId === id).reduce((s, p) => s + (Number(p.units) || 0), 0) }));
+  const poDates = myPOs.filter((p) => p.status === "ordered" && p.pickupDate && p.pickupDate >= day).map((p) => ({ date: p.pickupDate, ref: p.number, units: (p.lines || []).reduce((s, l) => s + (Number(l.copies) || 0), 0) }));
+  const nextPickup = [...trucks, ...poDates].sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+
+  const guide = settings.vendorGuide || {};
+  return {
+    id,
+    name: supplier.name || "Vendor",
+    today: day,
+    contact: contact ? { name: contact.name || null, phone: contact.phone || null } : null,
+    // How we pay them (Check, Zelle, ...), from their vendor record.
+    payMethod: supplier.payMethod || null,
+    prices,
+    unitValues: Object.fromEntries(STOCK_KEYS.map((k) => [k, unitValue(k)])),
+    onHand,
+    counts,
+    pickups,
+    payments,
+    stats,
+    nextPickup,
+    ready: work.ready || null,
+    hours: hours.slice(0, 60),
+    wage: work.wage ?? null,
+    dumpRate,
+    pickupInfo: { address: pv.pickup_address || null, hours: pv.hours || null, dockNotes: pv.dock_notes || null },
+    guide: { buy: guide.buy || "", units: guide.units || "" },
+    unitSizes: ["165", "166", "185", "186"].map((c) => ({ code: c, label: sizeOf(c).label, boards: sizeOf(c).boardsPerUnit })),
+  };
+}

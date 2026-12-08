@@ -5,6 +5,6 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: { port: 5175 },
-  // Two pages: the office app, and the driver's page that his private link opens.
-  build: { rollupOptions: { input: { main: "index.html", driver: "driver.html" } } },
+  // Three pages: the office app, and the driver's and vendors' pages their private links open.
+  build: { rollupOptions: { input: { main: "index.html", driver: "driver.html", vendor: "vendor.html" } } },
 });

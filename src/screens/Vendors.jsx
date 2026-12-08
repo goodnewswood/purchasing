@@ -8,13 +8,15 @@ import { today } from "../lib/db";
 import { go } from "../lib/nav";
 import { poGoods } from "../lib/po";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
+import VendorPagePanel from "./VendorPagePanel.jsx";
+import { vendorWorkFor } from "../lib/vendorPage.js";
 
 export default function Vendors({ id, me }) {
   return id ? <VendorDetail id={id} me={me} /> : <VendorList />;
 }
 
 function VendorList() {
-  const { vendors, zones, addVendor } = useData();
+  const { vendors, zones, addVendor, settings } = useData();
   const [q, setQ] = useState("");
   const [tier, setTier] = useState("all");
   const [zone, setZone] = useState("all");
@@ -94,6 +96,8 @@ function VendorList() {
                     <TierBadge tier={v.pv.tier} />
                     {v.storage === "uncovered" && <Pill tone="warn">Wet</Pill>}
                     {v.storage === "covered" && <Pill tone="moss">Dry</Pill>}
+                    {/* They tapped "ready for pickup" on their vendor page. */}
+                    {vendorWorkFor(settings, v.id).ready && <Pill tone="moss">Ready for pickup</Pill>}
                   </div>
                   {!v.pv.pickup_address && <div className="text-xs text-faint mt-0.5">No pickup address</div>}
                 </td>
@@ -235,6 +239,7 @@ function VendorDetail({ id, me }) {
         </div>
 
         <div className="lg:col-span-2 space-y-5">
+          <VendorPagePanel v={v} />
           {/* Open POs up top so you see what's already coming from this vendor. */}
           {theirPOs.some((p) => p.status === "ordered") && (
             <Section title="Open POs">

@@ -15,6 +15,24 @@ const navLink = (place) => place.lat != null
   ? `https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}`
   : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place.address || "")}`;
 const MPH = 45; // rough average for a loaded truck on mixed roads
+
+/* Just the town from an address, so the driver can see at a glance where each
+   stop is. "9235 San Leandro St, Oakland, CA 94603" gives "Oakland". */
+export function cityOf(address) {
+  const parts = String(address || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return "";
+  const statePart = /^[A-Za-z]{2}\.?(\s+\d{5}(-\d{4})?)?$/;
+  let i = parts.length - 1;
+  if (/^(usa|us|united states)$/i.test(parts[i])) i -= 1;
+  if (statePart.test(parts[i])) i -= 1;
+  // "Oakland CA 94603" written without a comma before the state.
+  return i >= 1 ? parts[i].replace(/\s+[A-Za-z]{2}\.?(\s+\d{5}(-\d{4})?)?$/, "") : "";
+}
+
+function CityTag({ address }) {
+  const city = cityOf(address);
+  return city ? <span className="shrink-0 rounded-full bg-kraft/50 px-2 py-0.5 text-[11px] font-semibold text-ink">{city}</span> : null;
+}
 const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /* Phone photos are several megabytes. Shrink to 1600 px on the long side as a
@@ -131,7 +149,7 @@ export function DriverView({ data, progress: initial, save, preview, backHref, b
               <div key={s.sid} className="flex items-center gap-3 p-3">
                 <span className={`h-7 w-7 shrink-0 rounded-full text-white text-xs font-bold flex items-center justify-center ${stopState(s.sid).doneAt ? "bg-moss" : "bg-redwood"}`}>{i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold truncate">{s.name}</div>
+                  <div className="flex items-center gap-2 min-w-0"><span className="font-semibold truncate">{s.name}</span><CityTag address={s.address} /></div>
                   <div className="text-xs text-faint truncate">{s.address || "No address"}</div>
                 </div>
                 <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} className="btn-big px-3 py-2 disabled:opacity-25"><ArrowUp size={16} /></button>
@@ -176,6 +194,7 @@ function Delivery({ shop }) {
         <div className="min-w-0">
           <div className="font-bold">Deliver to Good News Wood Salvation</div>
           <div className="text-sm text-faint">{shop.address || "Address to come"}</div>
+          {shop.hours && <div className="text-sm text-faint">Open {shop.hours}</div>}
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2 mt-3">
@@ -262,7 +281,7 @@ function Stop({ n, s, prev, state, live, isOpen, onToggle, send, onDone, bolHref
           {state.doneAt ? <Check size={16} /> : n}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="font-bold truncate">{s.name}</div>
+          <div className="flex items-center gap-2 min-w-0"><span className="font-bold truncate">{s.name}</span><CityTag address={s.address} /></div>
           <div className="text-xs text-faint truncate">
             {state.doneAt ? `Loaded at ${clock(state.doneAt)}` : s.lines.map((l) => `${l.units} × ${l.size}`).join(", ")}
           </div>

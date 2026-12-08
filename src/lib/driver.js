@@ -70,6 +70,7 @@ export function driverData(t, vendors, settings) {
       phone: shop.phone || null,
       lat: shop.lat ?? null,
       lng: shop.lng ?? null,
+      hours: shop.hours || null,
       directions: shop.directions || "",
     },
   };

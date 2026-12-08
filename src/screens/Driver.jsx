@@ -104,22 +104,60 @@ export default function Driver({ id }) {
             onDone={() => { patch(s.sid, { doneAt: new Date() }); setOpen(stops[i + 1]?.sid ?? ""); }} />
         ))}
 
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <span className="h-8 w-8 shrink-0 rounded-full bg-ink text-white flex items-center justify-center"><MapPin size={15} /></span>
-            <div className="min-w-0">
-              <div className="font-bold">Deliver to our shop</div>
-              <div className="text-sm text-faint">{shop.address || "Address to come"}</div>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2 mt-3">
-            <a className="btn-big" target="_blank" rel="noreferrer" href={navLink(shop)}><Navigation size={15} /> Navigate</a>
-            {shop.phone
-              ? <a className="btn-big" href={telLink(shop.phone)}><Phone size={15} /> Call {shop.contact || "shop"}</a>
-              : <span className="btn-big opacity-40"><Phone size={15} /> No phone</span>}
-          </div>
+        <Delivery shop={shop} />
+      </div>
+    </div>
+  );
+}
+
+/* Photos for the drive in, in order, from public/directions. The last stretch to
+   the shop is easy to miss, so each photo shows a turn or landmark. */
+const DIRECTION_PHOTOS = [];
+
+function Delivery({ shop }) {
+  const [open, setOpen] = useState(false);
+  const steps = String(shop.directions || "").split("\n").map((x) => x.trim()).filter(Boolean);
+  const has = steps.length > 0 || DIRECTION_PHOTOS.length > 0;
+  return (
+    <div className="card p-4">
+      <div className="flex items-center gap-3">
+        <img src="/logos/gnws.png" alt="Good News Wood Salvation" className="h-14 w-14 shrink-0" />
+        <div className="min-w-0">
+          <div className="font-bold">Deliver to Good News Wood Salvation</div>
+          <div className="text-sm text-faint">{shop.address || "Address to come"}</div>
         </div>
       </div>
+      <div className="grid grid-cols-2 gap-2 mt-3">
+        <a className="btn-big" target="_blank" rel="noreferrer" href={navLink(shop)}><Navigation size={15} /> Navigate</a>
+        {shop.phone
+          ? <a className="btn-big" href={telLink(shop.phone)}><Phone size={15} /> Call {shop.contact || "shop"}</a>
+          : <span className="btn-big opacity-40"><Phone size={15} /> No phone</span>}
+        <button className="btn-big col-span-2" onClick={() => setOpen(!open)}>
+          <MapPin size={15} /> How to get here <ChevronDown size={15} className={`transition ${open ? "rotate-180" : ""}`} />
+        </button>
+      </div>
+      {open && (
+        <div className="mt-3 space-y-3">
+          <div className="text-sm text-faint">It's a little tricky to find. GPS gets you close, then follow these.</div>
+          {steps.length > 0 && (
+            <ol className="space-y-2">
+              {steps.map((x, i) => (
+                <li key={i} className="flex gap-3 text-sm">
+                  <span className="h-6 w-6 shrink-0 rounded-full bg-ink text-white text-xs font-bold flex items-center justify-center">{i + 1}</span>
+                  <span className="pt-0.5">{x}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {DIRECTION_PHOTOS.map((p) => (
+            <figure key={p.src}>
+              <img src={p.src} alt={p.caption} className="w-full rounded-lg" loading="lazy" />
+              <figcaption className="text-sm mt-1">{p.caption}</figcaption>
+            </figure>
+          ))}
+          {!has && <div className="rounded-md bg-paper px-3 py-2 text-sm">Directions and photos coming soon. If you're unsure, call {shop.contact || "the shop"} before the last turn.</div>}
+        </div>
+      )}
     </div>
   );
 }

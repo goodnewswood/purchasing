@@ -21,7 +21,9 @@ function SettingForm({ title, keyName, fields, help }) {
       <div className="grid sm:grid-cols-2 gap-3">
         {fields.map((f) => (
           <Field key={f.key} label={f.label} className={f.wide ? "sm:col-span-2" : ""}>
-            <input type={f.type || "text"} step={f.step} className="field" value={v[f.key] ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} placeholder={f.placeholder} />
+            {f.type === "textarea"
+              ? <textarea rows={5} className="field" value={v[f.key] ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} placeholder={f.placeholder} />
+              : <input type={f.type || "text"} step={f.step} className="field" value={v[f.key] ?? ""} onChange={(e) => setV({ ...v, [f.key]: e.target.value })} placeholder={f.placeholder} />}
           </Field>
         ))}
       </div>
@@ -122,7 +124,8 @@ export default function Settings() {
           { key: "lbsPerBf", label: "Lbs per board foot", type: "number", step: "0.05" }, { key: "wetFactor", label: "Wet factor", type: "number", step: "0.05" },
         ]} />
       <SettingForm title="Shop (delivery)" keyName="shop" help="Where every truck delivers. The contact and phone print on bills of lading. Latitude and longitude place the shop for routing."
-        fields={[{ key: "address", label: "Address", wide: true }, { key: "contact", label: "Receiving contact" }, { key: "phone", label: "Receiving phone" }, { key: "lat", label: "Latitude", type: "number", step: "0.0001" }, { key: "lng", label: "Longitude", type: "number", step: "0.0001" }]} />
+        fields={[{ key: "address", label: "Address", wide: true }, { key: "contact", label: "Receiving contact" }, { key: "phone", label: "Receiving phone" }, { key: "lat", label: "Latitude", type: "number", step: "0.0001" }, { key: "lng", label: "Longitude", type: "number", step: "0.0001" },
+          { key: "directions", label: "Directions for drivers, one step per line", type: "textarea", wide: true, placeholder: "Turn off the highway at the second gravel road, not the first\nGo through the green gate and keep left\nUnload by the big barn" }]} />
       <SettingForm title="Checks" keyName="checks" help="Offsets nudge everything printed on the check, in inches. Positive moves right and down. Print the test page from the Checks screen to dial it in."
         fields={[{ key: "nextNumber", label: "Next check number", type: "number" }, { key: "offsetX", label: "Offset right (in)", type: "number", step: "0.01" }, { key: "offsetY", label: "Offset down (in)", type: "number", step: "0.01" }]} />
       <Zones />

@@ -24,6 +24,8 @@ export const vendorWorkFor = (settings, supplierId) => settings?.[VENDOR_WORK_PR
 export const STOCK_KEYS = ["165", "166", "185", "186", "185P", "186P"];
 export const stockSize = (k) => String(k).replace(/P$/, "");
 export const stockFinish = (k) => (/P$/.test(k) ? "painted" : "natural");
+// "150 boards of 1x8 x 5'" lines, for the activity log.
+export const partialText = (list) => list.map((p) => `${p.boards} boards of ${stockLabel(p.key)}`).join(", ");
 export const stockLabel = (k) => `${sizeOf(stockSize(k)).label}${/P$/.test(k) ? " painted" : ""}`;
 
 // Who can be a vendor's point of contact on our side. Their phone numbers
@@ -75,22 +77,31 @@ export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks
     const s = sizeOf(stockSize(k));
     return priceFor(pv, s.code, stockFinish(k)) * s.boardsPerUnit;
   };
-  const valueOf = (stock) => Object.entries(stock || {}).reduce((sum, [k, n]) => sum + (Number(n) || 0) * unitValue(k), 0);
+  // Partial units are counted in boards, so a board is worth its share of a unit.
+  const boardValue = (k) => priceFor(pv, stockSize(k), stockFinish(k));
+  const valueOf = (stock, partials = []) => Object.entries(stock || {}).reduce((sum, [k, n]) => sum + (Number(n) || 0) * unitValue(k), 0)
+    + partials.reduce((sum, p) => sum + (Number(p.boards) || 0) * boardValue(p.key), 0);
 
-  // Counts, newest first. A count sent from this page carries its photos.
+  // Counts, newest first. A count sent from this page carries its photos and
+  // any partial units, which only live with it (the activity log holds full units).
   const myActs = activities.filter((a) => a.supplier_id === id).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   const sent = work.counts || [];
-  const counts = myActs.filter((a) => a.stock && Object.values(a.stock).some((n) => Number(n) > 0)).slice(0, 25).map((a) => {
-    const mine = sent.find((c) => c.activityId === a.id);
+  const sentFor = (a) => sent.find((c) => c.activityId === a.id);
+  const counts = myActs.filter((a) => (a.stock && Object.values(a.stock).some((n) => Number(n) > 0)) || sentFor(a)?.partials?.length).slice(0, 25).map((a) => {
+    const mine = sentFor(a);
+    const partials = mine?.partials || [];
     return {
-      id: a.id, at: a.at, stock: a.stock, readyBy: a.restock_date || null, value: valueOf(a.stock),
+      id: a.id, at: a.at, stock: a.stock || {}, partials, readyBy: a.restock_date || null, value: valueOf(a.stock, partials),
       fromYou: !!mine, notes: mine?.notes || null, photos: mine?.photos || [],
     };
   });
   const latest = counts[0] || null;
   const onHand = latest ? {
     at: latest.at, readyBy: latest.readyBy, value: latest.value, photos: latest.photos,
-    lines: STOCK_KEYS.filter((k) => Number(latest.stock[k]) > 0).map((k) => ({ key: k, label: stockLabel(k), units: Number(latest.stock[k]), perUnit: unitValue(k), value: Number(latest.stock[k]) * unitValue(k) })),
+    lines: [
+      ...STOCK_KEYS.filter((k) => Number(latest.stock[k]) > 0).map((k) => ({ key: k, label: stockLabel(k), qty: `${latest.stock[k]} unit${Number(latest.stock[k]) === 1 ? "" : "s"}`, priced: unitValue(k) > 0, value: Number(latest.stock[k]) * unitValue(k) })),
+      ...latest.partials.map((p, i) => ({ key: `p${i}`, label: `${stockLabel(p.key)}, partial`, qty: `${p.boards} boards`, priced: boardValue(p.key) > 0, value: p.boards * boardValue(p.key) })),
+    ],
   } : null;
 
   // Pickups: POs, plus rows from the old tracking sheet that never became a PO.
@@ -152,6 +163,7 @@ export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks
     payMethod: supplier.payMethod || null,
     prices,
     unitValues: Object.fromEntries(STOCK_KEYS.map((k) => [k, unitValue(k)])),
+    boardValues: Object.fromEntries(STOCK_KEYS.map((k) => [k, boardValue(k)])),
     onHand,
     counts,
     pickups,

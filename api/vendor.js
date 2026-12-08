@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { validToken } from "../src/lib/driver.js";
-import { VENDOR_PREFIX, VENDOR_WORK_PREFIX, STOCK_KEYS, vendorData } from "../src/lib/vendorPage.js";
+import { VENDOR_PREFIX, VENDOR_WORK_PREFIX, STOCK_KEYS, vendorData, partialText } from "../src/lib/vendorPage.js";
 
 /* The vendor's page talks only to this. A link's token opens one vendor:
    this sends their prices, counts, pickups and payments, and saves what they
@@ -96,18 +96,22 @@ export default async function handler(req, res) {
     if (body.action === "count") {
       const stock = {};
       STOCK_KEYS.forEach((k) => { const n = Math.round(Number(body.stock?.[k])); if (n > 0 && n < 10000) stock[k] = n; });
+      // Partial units, in boards.
+      const partials = (Array.isArray(body.partials) ? body.partials : []).slice(0, 20)
+        .map((p) => ({ key: String(p?.key || ""), boards: Math.round(Number(p?.boards)) }))
+        .filter((p) => STOCK_KEYS.includes(p.key) && p.boards > 0 && p.boards < 100000);
       const photos = Array.isArray(body.photos) ? body.photos.slice(0, 8) : [];
-      if (!Object.keys(stock).length && !photos.length && !text(body.notes)) return res.status(400).json({ error: "Enter a count, a note or a photo first." });
+      if (!Object.keys(stock).length && !partials.length && !photos.length && !text(body.notes)) return res.status(400).json({ error: "Enter a count, a note or a photo first." });
       const urls = [];
       for (const p of photos) urls.push({ url: await upload(token, p), at: now });
       const notes = text(body.notes);
       const { data: act, error } = await sb.from("pur_activities").insert({
         supplier_id: link.supplierId, kind: "note", by: "Vendor page",
-        summary: ["Count sent from their vendor page.", notes, urls.length ? `${urls.length} photo${urls.length === 1 ? "" : "s"}.` : null, body.ready ? "Ready for pickup." : null].filter(Boolean).join(" "),
+        summary: ["Count sent from their vendor page.", partials.length ? `Partial units: ${partialText(partials)}.` : null, notes, urls.length ? `${urls.length} photo${urls.length === 1 ? "" : "s"}.` : null, body.ready ? "Ready for pickup." : null].filter(Boolean).join(" "),
         stock: Object.keys(stock).length ? stock : null, restock_date: cleanDate(body.readyBy),
       }).select().single();
       if (error) throw error;
-      const counts = [{ id: crypto.randomUUID(), activityId: act.id, at: now, notes, photos: urls }, ...(work.counts || [])].slice(0, 100);
+      const counts = [{ id: crypto.randomUUID(), activityId: act.id, at: now, notes, photos: urls, partials }, ...(work.counts || [])].slice(0, 100);
       await putSetting(workKey, { ...work, counts, ...(body.ready ? { ready: { at: now, note: notes } } : {}) });
     } else if (body.action === "ready") {
       await putSetting(workKey, { ...work, ready: body.on ? { at: now, note: text(body.note) } : null });

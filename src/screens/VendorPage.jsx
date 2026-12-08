@@ -155,10 +155,12 @@ function Pickup({ data, send, busy }) {
 }
 
 function CountForm({ data, send, busy }) {
-  const blank = { stock: {}, readyBy: "", notes: "", ready: false, photos: [] };
+  const blank = { stock: {}, partials: [], readyBy: "", notes: "", ready: false, photos: [] };
   const [f, setF] = useState(blank);
   const [shrinking, setShrinking] = useState(0);
-  const value = STOCK_KEYS.reduce((sum, k) => sum + (Number(f.stock[k]) || 0) * (data.unitValues[k] || 0), 0);
+  const value = STOCK_KEYS.reduce((sum, k) => sum + (Number(f.stock[k]) || 0) * (data.unitValues[k] || 0), 0)
+    + f.partials.reduce((sum, p) => sum + (Number(p.boards) || 0) * (data.boardValues[p.key] || 0), 0);
+  const setPartial = (i, ch) => setF((x) => ({ ...x, partials: x.partials.map((p, j) => (j === i ? { ...p, ...ch } : p)) }));
   const addPhotos = async (files) => {
     for (const file of [...files]) {
       setShrinking((n) => n + 1);
@@ -169,7 +171,7 @@ function CountForm({ data, send, busy }) {
     const ok = await send({ action: "count", ...f }, "Count sent. Thank you!");
     if (ok) setF(blank);
   };
-  const any = STOCK_KEYS.some((k) => Number(f.stock[k]) > 0) || f.notes.trim() || f.photos.length;
+  const any = STOCK_KEYS.some((k) => Number(f.stock[k]) > 0) || f.partials.some((p) => Number(p.boards) > 0) || f.notes.trim() || f.photos.length;
   return (
     <Card icon={Boxes} title="Send us your count">
       <p className="text-xs text-faint mb-3">How many full units do you have of each? Leave a box empty if none.</p>
@@ -185,6 +187,26 @@ function CountForm({ data, send, busy }) {
           </label>
         ))}
       </div>
+      {/* A partial unit is counted in boards instead. */}
+      {f.partials.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <div className="text-xs font-semibold">Partial units</div>
+          {f.partials.map((p, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <select className="field py-2 flex-1 min-w-0" value={p.key} onChange={(e) => setPartial(i, { key: e.target.value })}>
+                {STOCK_KEYS.map((k) => <option key={k} value={k}>{stockLabel(k)}</option>)}
+              </select>
+              <input type="number" inputMode="numeric" min="0" className="field py-2 w-24" placeholder="Boards" value={p.boards}
+                onChange={(e) => setPartial(i, { boards: e.target.value })} />
+              <button aria-label="Remove line" className="text-faint" onClick={() => setF((x) => ({ ...x, partials: x.partials.filter((_, j) => j !== i) }))}><X size={16} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <button className="mt-2 text-sm font-semibold text-redwood underline underline-offset-2"
+        onClick={() => setF((x) => ({ ...x, partials: [...x.partials, { key: STOCK_KEYS[2], boards: "" }] }))}>
+        + Add a partial unit (count boards)
+      </button>
       {value > 0 && <div className="mt-3 rounded-lg bg-paper px-3 py-2 text-sm">Worth about <b>{money(value)}</b> at your prices.</div>}
       <label className="block mt-3">
         <span className="text-xs font-semibold">Ready by (if it's not ready yet)</span>
@@ -235,8 +257,8 @@ function OnHand({ data }) {
           {o.lines.map((l) => (
             <tr key={l.key}>
               <td className="py-1.5">{l.label}</td>
-              <td className="py-1.5 text-right">{l.units} unit{l.units === 1 ? "" : "s"}</td>
-              <td className="py-1.5 text-right font-semibold">{l.perUnit ? money(l.value) : <span className="text-faint text-xs font-normal">no price yet</span>}</td>
+              <td className="py-1.5 text-right whitespace-nowrap">{l.qty}</td>
+              <td className="py-1.5 text-right font-semibold">{l.priced ? money(l.value) : <span className="text-faint text-xs font-normal">no price yet</span>}</td>
             </tr>
           ))}
           <tr><td className="pt-2 font-bold" colSpan={2}>Total, at your prices</td><td className="pt-2 text-right font-extrabold">{money(o.value)}</td></tr>
@@ -403,7 +425,7 @@ function Counts({ data }) {
               <span className="font-semibold">{day(c.at)} <span className="text-xs text-faint font-normal">{c.fromYou ? "from you" : "by phone"}</span></span>
               <span className="font-semibold">{money(c.value)}</span>
             </div>
-            <div className="text-xs text-faint">{STOCK_KEYS.filter((k) => Number(c.stock[k]) > 0).map((k) => `${c.stock[k]} × ${stockLabel(k)}`).join(", ")}</div>
+            <div className="text-xs text-faint">{[...STOCK_KEYS.filter((k) => Number(c.stock[k]) > 0).map((k) => `${c.stock[k]} × ${stockLabel(k)}`), ...c.partials.map((p) => `${p.boards} boards of ${stockLabel(p.key)}`)].join(", ")}</div>
             {c.photos.length > 0 && (
               <div className="flex gap-1.5 mt-1.5">{c.photos.map((p) => <a key={p.url} href={p.url} target="_blank" rel="noreferrer"><img src={p.url} alt="" className="h-12 w-12 rounded object-cover" /></a>)}</div>
             )}

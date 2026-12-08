@@ -286,6 +286,13 @@ function VendorDetail({ id, me }) {
               </div>
               <Field label="Phone"><Blur value={formatPhone(v.phone)} format={formatPhone} onSave={(phone) => setCore({ phone })} placeholder="(408) 555-1234" /></Field>
               <Field label="Email"><Blur value={v.email} onSave={(email) => setCore({ email })} /></Field>
+              {/* Who on our side looks after this vendor. Same field Office shows as "Account owner". */}
+              <Field label="Our point of contact">
+                <select className="field" value={v.accountOwner || ""} onChange={(e) => setCore({ accountOwner: e.target.value })}>
+                  <option value="">Not set</option>
+                  {[...POINTS, ...(v.accountOwner && !POINTS.includes(v.accountOwner) ? [v.accountOwner] : [])].map((n) => <option key={n}>{n}</option>)}
+                </select>
+              </Field>
               <Contacts list={pv.contacts || []} onSave={(contacts) => setPv({ contacts })} />
             </div>
           </Section>
@@ -490,6 +497,9 @@ function PriceGrid({ vendor, onSave }) {
     </Section>
   );
 }
+
+// Who can be a vendor's point of contact on our side.
+const POINTS = ["Leo", "Michael", "Ero"];
 
 const KINDS = [{ id: "call", label: "Call" }, { id: "text", label: "Text" }, { id: "visit", label: "Visit" }, { id: "email", label: "Email" }, { id: "note", label: "Note" }];
 

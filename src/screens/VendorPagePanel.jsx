@@ -25,7 +25,8 @@ export default function VendorPagePanel({ v }) {
   const work = vendorWorkFor(settings, v.id);
   const url = link ? `${location.origin}/vendor.html?t=${link.token}` : "";
   const contacts = settings.deliveryContacts || [];
-  const [pick, setPick] = useState("0");
+  // Start on the vendor's point of contact when they're in the delivery contacts list.
+  const [pick, setPick] = useState(() => String(Math.max(0, contacts.findIndex((c) => (c.name || "").toLowerCase() === (v.accountOwner || "").toLowerCase()))));
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const run = async (fn) => { setBusy(true); try { await fn(); } finally { setBusy(false); } };

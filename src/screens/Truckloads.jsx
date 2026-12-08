@@ -515,12 +515,34 @@ function DriverPanel({ t, live, order, dirty }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const contacts = settings.deliveryContacts || [];
+  const [pick, setPick] = useState("0");
+  const contactName = (c) => [c?.name, c?.phone && formatPhone(c.phone)].filter(Boolean).join(", ");
 
   const make = async () => {
     setBusy(true);
-    try { await saveSetting(DRIVER_PREFIX + newDriverToken(), { truckId: t.id, active: true, createdAt: new Date().toISOString(), progress: {} }); }
-    finally { setBusy(false); }
+    try {
+      const contact = contacts[Number(pick)] || null;
+      await saveSetting(DRIVER_PREFIX + newDriverToken(), { truckId: t.id, active: true, createdAt: new Date().toISOString(), contact, progress: {} });
+    } finally { setBusy(false); }
   };
+  // Swap who the driver calls about the delivery, without a new link.
+  const changeContact = async (i) => {
+    setBusy(true);
+    try {
+      const { data } = await sb.from("pur_settings").select("value").eq("key", DRIVER_PREFIX + link.token).maybeSingle();
+      await saveSetting(DRIVER_PREFIX + link.token, { ...(data?.value || {}), contact: contacts[Number(i)] || null });
+    } finally { setBusy(false); }
+  };
+  const contactPicker = (value, onChange) => (
+    <label className="flex items-center gap-2 text-sm">
+      <span className="text-faint">Delivery contact</span>
+      <select className="field py-1.5 w-auto" value={value} onChange={(e) => onChange(e.target.value)} disabled={busy}>
+        {value === "-1" && <option value="-1">Shop's receiving contact</option>}
+        {contacts.map((c, i) => <option key={i} value={String(i)}>{contactName(c)}</option>)}
+      </select>
+    </label>
+  );
   const turnOff = async () => {
     if (!confirm("Turn off this driver link? It stops working right away. What he recorded stays here.")) return;
     setBusy(true);
@@ -546,6 +568,9 @@ function DriverPanel({ t, live, order, dirty }) {
       action={shown && <Btn kind="soft" onClick={refresh} disabled={refreshing}>{refreshing ? "Checking…" : "Check for updates"}</Btn>}>
       {!link ? (
         <div className="flex flex-wrap items-center gap-3">
+          {contacts.length > 0
+            ? contactPicker(pick, setPick)
+            : <span className="text-xs text-warn">Add delivery contacts in Settings so the driver knows who to call.</span>}
           <Btn kind="primary" onClick={make} disabled={busy || dirty} title={dirty ? "Save the truck first" : ""}><Smartphone size={14} /> Make driver link</Btn>
           <span className="text-xs text-faint">A private page for the driver's phone with this truck's stops, and nothing else. No prices.</span>
           <a className="text-xs underline text-faint" href={`#/truckloads/${t.id}/driver`}>See what he'll see</a>
@@ -558,6 +583,7 @@ function DriverPanel({ t, live, order, dirty }) {
             <a href={`sms:?&body=${encodeURIComponent(`Your pickup run for Good News Wood Salvation, truck ${t.number}: ${url}`)}`}><Btn>Text it</Btn></a>
             <Btn onClick={turnOff} disabled={busy}>Turn off</Btn>
           </div>
+          {contacts.length > 0 && contactPicker(String(contacts.findIndex((c) => c.name === link.contact?.name && c.phone === link.contact?.phone)), changeContact)}
           <div className="text-xs text-faint">Made {at(link.createdAt)}. Anyone with this link sees this truck's stops, so send it only to the driver. Changes to the truck show on his page next time it loads.</div>
         </div>
       )}

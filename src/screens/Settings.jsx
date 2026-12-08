@@ -72,6 +72,36 @@ function Zones() {
   );
 }
 
+/* Who a driver calls about the delivery. Picked per truck when the driver link is made. */
+function DeliveryContacts() {
+  const { settings, saveSetting } = useData();
+  const [list, setList] = useState(() => (settings.deliveryContacts || []).map((c) => ({ ...c })));
+  const [saved, setSaved] = useState(false);
+  const edit = (i, k, val) => setList((cur) => cur.map((c, j) => (j === i ? { ...c, [k]: val } : c)));
+  const save = async () => {
+    const clean = list.map((c) => ({ name: (c.name || "").trim(), phone: (c.phone || "").trim() })).filter((c) => c.name);
+    await saveSetting("deliveryContacts", clean);
+    setList(clean);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 1500);
+  };
+  return (
+    <Section title="Delivery contacts" action={<Btn kind="primary" onClick={save}>{saved ? <><Check size={14} /> Saved</> : "Save"}</Btn>}>
+      <p className="text-xs text-faint mb-3">Who drivers call about the delivery. You pick one when you make a truck's driver link; the first is picked by default.</p>
+      <div className="space-y-2">
+        {list.map((c, i) => (
+          <div key={i} className="flex gap-2 items-end">
+            <Field label="Name" className="flex-1"><input className="field" value={c.name ?? ""} onChange={(e) => edit(i, "name", e.target.value)} /></Field>
+            <Field label="Phone" className="flex-1"><input className="field" type="tel" value={c.phone ?? ""} onChange={(e) => edit(i, "phone", e.target.value)} /></Field>
+            <button aria-label="Remove" onClick={() => setList((cur) => cur.filter((_, j) => j !== i))} className="pb-2.5 text-faint hover:text-redwood"><Trash2 size={15} /></button>
+          </div>
+        ))}
+      </div>
+      <Btn className="mt-3" onClick={() => setList((cur) => [...cur, { name: "", phone: "" }])}><Plus size={14} /> Add contact</Btn>
+    </Section>
+  );
+}
+
 const BROKER_FIELDS = [{ key: "name", label: "Name" }, { key: "company", label: "Company" }, { key: "email", label: "Email" }, { key: "phone", label: "Phone" }];
 
 function Brokers() {
@@ -117,6 +147,7 @@ export default function Settings() {
     <div className="space-y-5">
       <PageHeader title="Settings" />
       <Brokers />
+      <DeliveryContacts />
       <SettingForm title="Truck" keyName="truck" help="Nominal limits for a 53 ft trailer. Wet factor multiplies the weight of any line marked wet, so 1.3 means 30% heavier."
         fields={[
           { key: "maxLbs", label: "Max weight (lbs)", type: "number" }, { key: "spots", label: "Unit spots", type: "number" },

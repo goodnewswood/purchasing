@@ -42,7 +42,7 @@ async function truckView(link) {
     return { id, name: s.name, contact: s.contact, phone: s.phone, pv: (pvs || []).find((p) => p.supplier_id === id) || {} };
   });
   const settings = Object.fromEntries((sets || []).map((r) => [r.key, r.value]));
-  return driverData(t, vendors, settings);
+  return driverData(t, vendors, settings, link.contact);
 }
 
 async function upload(token, kind, dataUrl) {

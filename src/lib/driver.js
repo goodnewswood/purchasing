@@ -29,7 +29,9 @@ export function driverLinksFor(settings, truckId) {
 }
 
 /* vendors: [{ id, name, contact, phone, pv }] where pv is the pur_vendors row. */
-export function driverData(t, vendors, settings) {
+/* contact: the delivery contact picked on the driver link, if any. It replaces
+   the shop's receiving contact on the driver's page. */
+export function driverData(t, vendors, settings, contact) {
   const truck = settings.truck || { lbsPerBf: 1.5, wetFactor: 1 };
   const shop = settings.shop || {};
   const picks = (t.picks || []).filter((p) => p.supplierId && Number(p.units) > 0);
@@ -66,8 +68,8 @@ export function driverData(t, vendors, settings) {
     }),
     shop: {
       address: shop.address || null,
-      contact: shop.contact || null,
-      phone: shop.phone || null,
+      contact: contact?.name || shop.contact || null,
+      phone: contact?.phone || shop.phone || null,
       lat: shop.lat ?? null,
       lng: shop.lng ?? null,
       hours: shop.hours || null,

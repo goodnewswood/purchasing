@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Camera, Check, Loader2, X, Trash2, Clock, Recycle, BookOpen, Receipt, Tag, Boxes } from "lucide-react";
 import { money, num, longDate, formatPhone, telHref } from "../lib/format";
 import { shrink } from "../lib/photos";
-import { STOCK_KEYS, stockLabel } from "../lib/vendorPage";
+import { STOCK_KEYS, MAIN_STOCK_KEYS, stockLabel } from "../lib/vendorPage";
 
 /* What a vendor sees on their phone: send us a count, see what it's worth at
    their prices, when we're coming, what we've paid, and their own numbers.
@@ -113,26 +113,46 @@ export function VendorView({ data: initial, save, preview, backHref }) {
   );
 }
 
+// "Other" lines: another type of full unit, or a partial unit counted in boards.
+const OTHER_KEYS = STOCK_KEYS.filter((k) => !MAIN_STOCK_KEYS.includes(k));
+
 function CountForm({ data, send, busy }) {
-  const blank = { stock: {}, partials: [], readyBy: "", notes: "", photos: [] };
+  const blank = { stock: {}, extras: [], partials: [], readyBy: "", notes: "", photos: [] };
   /* What they've typed is kept on their phone until it's saved, so closing
      the page or losing signal doesn't lose a count. Photos are too big to
      keep this way. */
   const draftKey = `gnws-vendor-count-${data.id}`;
   const [f, setF] = useState(() => {
-    try { const d = JSON.parse(localStorage.getItem(draftKey) || "null"); return d ? { ...blank, ...d, photos: [] } : blank; } catch { return blank; }
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey) || "null");
+      if (!d) return blank;
+      // An older draft may hold other sizes in the main boxes; move them to their own lines.
+      const stock = Object.fromEntries(Object.entries(d.stock || {}).filter(([k]) => MAIN_STOCK_KEYS.includes(k)));
+      const moved = Object.entries(d.stock || {}).filter(([k, n]) => !MAIN_STOCK_KEYS.includes(k) && n !== "").map(([key, units]) => ({ key, units }));
+      return { ...blank, ...d, stock, extras: [...(d.extras || []), ...moved], photos: [] };
+    } catch { return blank; }
   });
   useEffect(() => {
     try {
       const { photos, ...rest } = f; // eslint-disable-line no-unused-vars
-      const empty = !Object.values(rest.stock).some((x) => x !== "") && !rest.partials.length && !rest.readyBy && !rest.notes;
+      const empty = !Object.values(rest.stock).some((x) => x !== "") && !rest.extras.length && !rest.partials.length && !rest.readyBy && !rest.notes;
       if (empty) localStorage.removeItem(draftKey); else localStorage.setItem(draftKey, JSON.stringify(rest));
     } catch { /* private browsing: no draft, still works */ }
   }, [f, draftKey]);
   const [shrinking, setShrinking] = useState(0);
-  const value = STOCK_KEYS.reduce((sum, k) => sum + (Number(f.stock[k]) || 0) * (data.unitValues[k] || 0), 0)
+
+  // The main boxes plus the extra lines, added up by size.
+  const allUnits = () => {
+    const out = {};
+    MAIN_STOCK_KEYS.forEach((k) => { if (Number(f.stock[k]) > 0) out[k] = Number(f.stock[k]); });
+    f.extras.forEach((x) => { if (Number(x.units) > 0) out[x.key] = (out[x.key] || 0) + Number(x.units); });
+    return out;
+  };
+  const units = allUnits();
+  const value = Object.entries(units).reduce((sum, [k, n]) => sum + n * (data.unitValues[k] || 0), 0)
     + f.partials.reduce((sum, p) => sum + (Number(p.boards) || 0) * (data.boardValues[p.key] || 0), 0);
-  const setPartial = (i, ch) => setF((x) => ({ ...x, partials: x.partials.map((p, j) => (j === i ? { ...p, ...ch } : p)) }));
+  const setLine = (list, i, ch) => setF((x) => ({ ...x, [list]: x[list].map((p, j) => (j === i ? { ...p, ...ch } : p)) }));
+  const dropLine = (list, i) => setF((x) => ({ ...x, [list]: x[list].filter((_, j) => j !== i) }));
   const addPhotos = async (files) => {
     for (const file of [...files]) {
       setShrinking((n) => n + 1);
@@ -140,47 +160,59 @@ function CountForm({ data, send, busy }) {
     }
   };
   const submit = async () => {
-    const ok = await send({ action: "count", ...f }, "Count saved. Thank you!");
+    const ok = await send({ action: "count", stock: allUnits(), partials: f.partials, readyBy: f.readyBy, notes: f.notes, photos: f.photos }, "Count saved. Thank you!");
     if (ok) setF(blank);
   };
   // Enter (or Go) on the keyboard saves too.
   const onEnter = (e) => { if (e.key === "Enter" && any && !busy && !shrinking) { e.preventDefault(); e.currentTarget.blur(); submit(); } };
-  const any = STOCK_KEYS.some((k) => Number(f.stock[k]) > 0) || f.partials.some((p) => Number(p.boards) > 0) || f.notes.trim() || f.photos.length;
+  const any = Object.keys(units).length > 0 || f.partials.some((p) => Number(p.boards) > 0) || !!f.notes.trim() || f.photos.length > 0;
+  const lineRow = (list, i, key, val, placeholder, field) => (
+    <div key={`${list}${i}`} className="flex items-center gap-2">
+      <select className="field py-2 flex-1 min-w-0" value={key} onChange={(e) => setLine(list, i, { key: e.target.value })}>
+        {(list === "extras" ? OTHER_KEYS : STOCK_KEYS).map((k) => <option key={k} value={k}>{stockLabel(k)}</option>)}
+      </select>
+      <input type="number" inputMode="numeric" enterKeyHint="done" min="0" className="field py-2 w-24" placeholder={placeholder} value={val} onKeyDown={onEnter}
+        onChange={(e) => setLine(list, i, { [field]: e.target.value })} />
+      <button aria-label="Remove line" className="text-faint" onClick={() => dropLine(list, i)}><X size={16} /></button>
+    </div>
+  );
   return (
     <Card icon={Boxes} title="Send us your count">
       <p className="text-xs text-faint mb-3">How many full units do you have of each? Leave a box empty if none.</p>
-      <div className="grid grid-cols-2 gap-2">
-        {STOCK_KEYS.map((k) => (
+      <div className="grid grid-cols-3 gap-2">
+        {MAIN_STOCK_KEYS.map((k) => (
           <label key={k} className="block">
             <span className="text-xs font-semibold">{stockLabel(k)}</span>
-            <div className="flex items-center gap-2">
-              <input type="number" inputMode="numeric" enterKeyHint="done" min="0" className="field py-2" value={f.stock[k] ?? ""} placeholder="0" onKeyDown={onEnter}
-                onChange={(e) => setF({ ...f, stock: { ...f.stock, [k]: e.target.value } })} />
-              <span className="text-[11px] text-faint whitespace-nowrap">units</span>
-            </div>
+            <input type="number" inputMode="numeric" enterKeyHint="done" min="0" className="field py-2" value={f.stock[k] ?? ""} placeholder="0" onKeyDown={onEnter}
+              onChange={(e) => setF({ ...f, stock: { ...f.stock, [k]: e.target.value } })} />
           </label>
         ))}
       </div>
+      <div className="text-[11px] text-faint mt-1">Full units</div>
+
+      {f.extras.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <div className="text-xs font-semibold">Other units</div>
+          {f.extras.map((x, i) => lineRow("extras", i, x.key, x.units, "Units", "units"))}
+        </div>
+      )}
       {/* A partial unit is counted in boards instead. */}
       {f.partials.length > 0 && (
         <div className="mt-3 space-y-2">
           <div className="text-xs font-semibold">Partial units</div>
-          {f.partials.map((p, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <select className="field py-2 flex-1 min-w-0" value={p.key} onChange={(e) => setPartial(i, { key: e.target.value })}>
-                {STOCK_KEYS.map((k) => <option key={k} value={k}>{stockLabel(k)}</option>)}
-              </select>
-              <input type="number" inputMode="numeric" enterKeyHint="done" min="0" className="field py-2 w-24" placeholder="Boards" value={p.boards} onKeyDown={onEnter}
-                onChange={(e) => setPartial(i, { boards: e.target.value })} />
-              <button aria-label="Remove line" className="text-faint" onClick={() => setF((x) => ({ ...x, partials: x.partials.filter((_, j) => j !== i) }))}><X size={16} /></button>
-            </div>
-          ))}
+          {f.partials.map((p, i) => lineRow("partials", i, p.key, p.boards, "Boards", "boards"))}
         </div>
       )}
-      <button className="mt-2 text-sm font-semibold text-redwood underline underline-offset-2"
-        onClick={() => setF((x) => ({ ...x, partials: [...x.partials, { key: STOCK_KEYS[2], boards: "" }] }))}>
-        + Add a partial unit (count boards)
-      </button>
+      <div className="mt-3 flex flex-col items-start gap-1.5">
+        <button className="text-sm font-semibold text-redwood underline underline-offset-2"
+          onClick={() => setF((x) => ({ ...x, extras: [...x.extras, { key: "164", units: "" }] }))}>
+          + Add another type of unit (4 ft, painted, ...)
+        </button>
+        <button className="text-sm font-semibold text-redwood underline underline-offset-2"
+          onClick={() => setF((x) => ({ ...x, partials: [...x.partials, { key: "185", boards: "" }] }))}>
+          + Add a partial unit (count boards)
+        </button>
+      </div>
       {value > 0 && <div className="mt-3 rounded-lg bg-paper px-3 py-2 text-sm">Worth about <b>{money(value)}</b> at your prices.</div>}
       <label className="block mt-3">
         <span className="text-xs font-semibold">Ready by (if it's not ready yet)</span>

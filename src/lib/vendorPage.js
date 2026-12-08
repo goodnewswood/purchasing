@@ -20,8 +20,11 @@ export function vendorLinksFor(settings, supplierId) {
 }
 export const vendorWorkFor = (settings, supplierId) => settings?.[VENDOR_WORK_PREFIX + supplierId] || {};
 
-// The same boxes we fill in when logging a call: units by size, P for painted.
-export const STOCK_KEYS = ["165", "166", "185", "186", "185P", "186P"];
+// Units by size, P for painted. The first ones are the same boxes we fill in
+// when logging a call; the vendor page shows the main three up front and the
+// rest (4 ft, painted, ...) when the vendor adds another type.
+export const STOCK_KEYS = ["165", "185", "186", "164", "166", "184", "165P", "185P", "186P", "164P", "166P", "184P"];
+export const MAIN_STOCK_KEYS = ["165", "185", "186"];
 export const stockSize = (k) => String(k).replace(/P$/, "");
 export const stockFinish = (k) => (/P$/.test(k) ? "painted" : "natural");
 // "150 boards of 1x8 x 5'" lines, for the activity log.

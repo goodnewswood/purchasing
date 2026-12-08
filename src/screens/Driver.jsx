@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { MapPin, Navigation, Phone, MessageSquare, Camera, Check, Printer, ChevronDown, AlertTriangle, Route, X } from "lucide-react";
+import { MapPin, Navigation, Phone, MessageSquare, Camera, Check, Printer, ChevronDown, AlertTriangle, Route, X, ArrowUp, ArrowDown } from "lucide-react";
 import { useData } from "../store.jsx";
 import { lineLbs } from "../lib/catalog";
 import { mapsLink, miles } from "../lib/route";
@@ -26,6 +26,8 @@ export default function Driver({ id }) {
   const shop = settings.shop || {};
   const [open, setOpen] = useState(null);
   const [st, setSt] = useState({}); // per stop: loaded counts, photos, signature, done time
+  const [myOrder, setMyOrder] = useState(null); // the driver's own stop order, once he changes it
+  const [reordering, setReordering] = useState(false);
 
   if (!t) return <div className="p-6 text-faint">Truckload not found. <a className="underline" href="#/truckloads">Back</a></div>;
 
@@ -33,7 +35,10 @@ export default function Driver({ id }) {
   // Pickup order is the saved route, then any vendor the route doesn't list yet.
   const routeIds = Array.isArray(t.route) ? t.route : t.route?.order || [];
   const ids = [...new Set([...routeIds.filter((r) => picks.some((p) => p.supplierId === r)), ...picks.map((p) => p.supplierId)])];
-  const stops = ids.map((sid) => {
+  // The driver knows the roads and the vendors' hours, so his order wins over the plan.
+  const ordered = myOrder ? [...myOrder.filter((x) => ids.includes(x)), ...ids.filter((x) => !myOrder.includes(x))] : ids;
+  const move = (i, by) => { const r = [...ordered]; [r[i], r[i + by]] = [r[i + by], r[i]]; setMyOrder(r); };
+  const stops = ordered.map((sid) => {
     const v = vendors.find((x) => x.id === sid);
     return { sid, v, name: v?.name || "Vendor", address: v?.pv.pickup_address, lat: v?.pv.lat, lng: v?.pv.lng, lines: picks.filter((p) => p.supplierId === sid) };
   });
@@ -66,7 +71,33 @@ export default function Driver({ id }) {
           </a>
         </div>
 
-        {stops.map((s, i) => (
+        {stops.length > 1 && (
+          <div className="flex items-center justify-between">
+            <div className="text-[11px] font-mono tracking-wider text-kraft-dark">{myOrder ? "STOPS, IN YOUR ORDER" : "STOPS, IN PLANNED ORDER"}</div>
+            <button className="text-sm font-semibold text-redwood underline underline-offset-2" onClick={() => setReordering(!reordering)}>
+              {reordering ? "Done" : "Change order"}
+            </button>
+          </div>
+        )}
+
+        {reordering ? (
+          <div className="card divide-y divide-kraft">
+            {stops.map((s, i) => (
+              <div key={s.sid} className="flex items-center gap-3 p-3">
+                <span className={`h-7 w-7 shrink-0 rounded-full text-white text-xs font-bold flex items-center justify-center ${st[s.sid]?.doneAt ? "bg-moss" : "bg-redwood"}`}>{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold truncate">{s.name}</div>
+                  <div className="text-xs text-faint truncate">{s.address || "No address"}</div>
+                </div>
+                <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} className="btn-big px-3 py-2 disabled:opacity-25"><ArrowUp size={16} /></button>
+                <button aria-label="Move down" disabled={i === stops.length - 1} onClick={() => move(i, 1)} className="btn-big px-3 py-2 disabled:opacity-25"><ArrowDown size={16} /></button>
+              </div>
+            ))}
+            {myOrder && (
+              <button className="w-full p-3 text-sm text-faint underline" onClick={() => setMyOrder(null)}>Back to the planned order</button>
+            )}
+          </div>
+        ) : stops.map((s, i) => (
           <Stop key={s.sid} n={i + 1} s={s} prev={i > 0 ? stops[i - 1] : null} state={st[s.sid] || {}} truck={truck}
             isOpen={current === s.sid} onToggle={() => setOpen(current === s.sid ? "" : s.sid)}
             onPatch={(p) => patch(s.sid, p)} bolHref={`#/truckloads/${id}/bol`}

@@ -19,7 +19,7 @@ export default function Home() {
 
   // Latest reported stock per vendor, counted only if reported in the last 30 days.
   const stock = useMemo(() => active
-    .filter((v) => v.lastStock && daysSince(v.lastStock.at) <= 30)
+    .filter((v) => v.lastStock && daysSince(v.lastStock.at) <= 30 && Object.values(v.lastStock.stock || {}).some((n) => Number(n) > 0))
     .map((v) => ({ v, at: v.lastStock.at, s: v.lastStock.stock })), [active]);
   const totals = MAIN_SIZES.map((size) => ({
     // Painted counts toward its size too: 185 and 185P are both 185.

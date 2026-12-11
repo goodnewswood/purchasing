@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { hasCount } from "../lib/vendorPage";
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, ComposedChart,
   XAxis, YAxis, CartesianGrid, Tooltip,
@@ -184,7 +185,7 @@ export default function Reports() {
   const r11kinds = Object.keys(KIND_LABEL).filter((k) => r11.some((r) => r[k]));
   // Latest stock report per vendor inside the range, against POs still on the way.
   const latest = {};
-  acts.forEach((a) => { if (a.stock && Object.values(a.stock).some((x) => Number(x) > 0) && (!latest[a.supplier_id] || a.at > latest[a.supplier_id].at)) latest[a.supplier_id] = a; });
+  acts.forEach((a) => { if (hasCount(a) && (!latest[a.supplier_id] || a.at > latest[a.supplier_id].at)) latest[a.supplier_id] = a; });
   const r12 = ["165", "166", "185", "186", "164", "184", "DF"].map((s) => {
     const avail = Object.values(latest).reduce((t, a) => t + (Number(a.stock?.[s]) || 0) + (Number(a.stock?.[`${s}p`]) || 0), 0);
     const onOrder = pos.filter((p) => p.status === "ordered" && !p.archived && inRange(p.date))

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone } from "lucide-react";
-import { useData } from "../store.jsx";
+import { useData, useMe } from "../store.jsx";
 import { SIZES, FINISHES, sizeOf, finishLabel, priceFor, lineBf, lineBoards, lineLbs, lineCost, skuFor, tierLabel } from "../lib/catalog";
 import { bestRoute, mapsLink, miles } from "../lib/route";
 import { money, num, shortDate, longDate, formatPhone } from "../lib/format";
@@ -11,6 +11,7 @@ import { sb } from "../lib/db";
 import { DRIVER_PREFIX, newDriverToken, driverLinksFor } from "../lib/driver";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import BOL from "./BOL.jsx";
+import { hasCount, stockKeyFor, stockLabel } from "../lib/vendorPage";
 
 const STATUSES = [
   { id: "planning", label: "Planning", tone: "plain" },
@@ -353,6 +354,7 @@ function Builder({ id }) {
         </Section>
       </div>
 
+      {existing && existing.status !== "planning" && <ArrivalPanel t={existing} live={live} order={order} dirty={dirty} persist={persist} />}
       {existing && <DriverPanel t={existing} live={live} order={order} dirty={dirty} />}
 
       <div className="rounded-xl bg-ink text-white p-5">
@@ -503,6 +505,170 @@ function TruckPicture({ deck, truck, colorOf }) {
 /* ---------------- Driver link and progress ---------------- */
 
 const at = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/* ---------------- Arrival ----------------
+   When the truck gets to the shop, confirm what came off it. Each vendor's
+   units then come off their stock count: a new "Pickup" entry goes in their
+   activity log with what's left, so the vendor list, Home and Reports all
+   show the lower number. What arrived is kept on the truck's lines
+   (arrived, arrivedAt, arrivedBy), and the truck is marked Delivered.
+
+   Starts from what the driver says he loaded, else the plan. A vendor
+   whose last count came in after the pickup is left alone by default: that
+   count probably already leaves out what we took. */
+function ArrivalPanel({ t, live, order, dirty, persist }) {
+  const { activities, logActivity, settings } = useData();
+  const [me] = useMe();
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const arrival = (t.picks || []).find((p) => p.arrivedAt);
+
+  // What the driver recorded at each stop, from his link.
+  const driver = driverLinksFor(settings, t.id)[0]?.progress || {};
+  const loadedOf = (r) => {
+    const got = driver.stops?.[r.supplierId]?.loaded?.[r.key];
+    return got !== undefined && got !== "" ? Number(got) : null;
+  };
+  const latestOf = (sid) => activities.filter((a) => a.supplier_id === sid && hasCount(a)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+
+  const [got, setGot] = useState({});
+  const [take, setTake] = useState({});
+  // Did this vendor send a count after we picked up from them?
+  const countedSince = (sid) => {
+    const last = latestOf(sid);
+    const pickedAt = driver.stops?.[sid]?.doneAt || (t.date ? `${t.date}T23:59:59` : "");
+    return !!last && !!pickedAt && last.at > pickedAt;
+  };
+  const start = () => {
+    const g = {}, k = {};
+    live.forEach((r) => { g[r.key] = String(loadedOf(r) ?? r.units); });
+    order.forEach((s) => { k[s.id] = !!latestOf(s.id) && !countedSince(s.id); });
+    setGot(g); setTake(k); setOpen(true);
+  };
+
+  // A vendor's count after this truck: their last count less what arrived.
+  const afterFor = (sid) => {
+    const last = latestOf(sid);
+    if (!last) return null;
+    const next = { ...last.stock };
+    live.filter((r) => r.supplierId === sid).forEach((r) => {
+      const key = stockKeyFor(r);
+      if (!key) return;
+      next[key] = Math.max(0, (Number(next[key]) || 0) - (Number(got[r.key]) || 0));
+    });
+    return { last, next };
+  };
+  const unitsText = (stock) => Object.entries(stock || {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} × ${stockLabel(k)}`).join(", ") || "none";
+
+  const confirm = async () => {
+    setSaving(true);
+    try {
+      const at = new Date().toISOString();
+      // The truck is marked arrived first, so if anything after fails,
+      // the button is gone and the units can't come off twice.
+      const picks = (t.picks || []).filter((p) => p.supplierId).map((p) => (
+        live.some((r) => r.key === p.key) ? { ...p, arrived: Number(got[p.key]) || 0, arrivedAt: at, arrivedBy: me || "" } : p
+      ));
+      const after = Object.fromEntries(order.map((s) => [s.id, take[s.id] ? afterFor(s.id) : null]));
+      await persist({ status: "delivered", picks });
+      for (const s of order) {
+        const lines = live.filter((r) => r.supplierId === s.id);
+        const took = lines.map((r) => `${Number(got[r.key]) || 0} × ${r.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(r))}`).join(", ");
+        const a = after[s.id];
+        await logActivity({
+          supplier_id: s.id, kind: "pickup", by: me || null,
+          summary: a
+            ? `Truck ${t.number} arrived with ${took}. Count was ${unitsText(a.last.stock)}, now ${unitsText(a.next)}.`
+            : `Truck ${t.number} arrived with ${took}. Stock count not changed.`,
+          stock: a ? a.next : null,
+        }, { record: false });
+      }
+      setOpen(false);
+    } catch (e) {
+      alert(`Couldn't finish saving the arrival: ${e?.message || JSON.stringify(e)}. Check the vendors' activity logs before trying again.`);
+    } finally { setSaving(false); }
+  };
+
+  const at = (iso) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  if (arrival) {
+    return (
+      <Section title={<span className="flex items-center gap-2"><Check size={16} /> Arrived</span>}>
+        <div className="text-sm text-faint mb-2">Confirmed {at(arrival.arrivedAt)}{arrival.arrivedBy ? ` by ${arrival.arrivedBy}` : ""}. The units came off each vendor's stock count (see their activity log).</div>
+        <div className="space-y-0.5 text-sm">
+          {(t.picks || []).filter((p) => p.arrivedAt).map((p) => {
+            const d = Number(p.arrived) - Number(p.units);
+            return (
+              <div key={p.key} className="flex flex-wrap gap-3">
+                <span className="w-44 font-semibold">{order.find((s) => s.id === p.supplierId)?.name || "Vendor"}</span>
+                <span className="w-28">{p.size}{p.finish === "painted" ? " painted" : ""}</span>
+                <span>{p.arrived} arrived</span>
+                {d !== 0 && <span className="text-warn font-semibold">({d < 0 ? `${-d} short of` : `${d} more than`} the {p.units} planned)</span>}
+              </div>
+            );
+          })}
+        </div>
+      </Section>
+    );
+  }
+
+  return (
+    <Section title={<span className="flex items-center gap-2"><Check size={16} /> Arrival</span>}>
+      <div className="flex flex-wrap items-center gap-3">
+        <Btn kind="primary" onClick={start} disabled={dirty} title={dirty ? "Save the truck first" : ""}><Check size={14} /> Truck arrived</Btn>
+        <span className="text-xs text-faint">Confirm what came off the truck. Those units come off each vendor's stock count, and the truck is marked Delivered.</span>
+      </div>
+      {open && (
+        <Modal title={`Truck ${t.number} arrived`} onClose={() => !saving && setOpen(false)} wide>
+          <div className="text-sm text-faint mb-3">Check the units that actually came in. They start at what the driver loaded, or the plan if he didn't count.</div>
+          <div className="space-y-3">
+            {order.map((s) => {
+              const lines = live.filter((r) => r.supplierId === s.id);
+              const last = latestOf(s.id);
+              const a = afterFor(s.id);
+              return (
+                <div key={s.id} className="rounded-lg border border-kraft p-3">
+                  <div className="font-semibold">{s.name}</div>
+                  <div className="mt-2 space-y-1.5">
+                    {lines.map((r) => {
+                      const loaded = loadedOf(r);
+                      return (
+                        <div key={r.key} className="flex flex-wrap items-center gap-3 text-sm">
+                          <span className="w-36">{r.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(r))}{r.desc ? ` · ${r.desc}` : ""}</span>
+                          <span className="text-faint">Planned {r.units}{loaded !== null ? ` · driver loaded ${loaded}` : ""}</span>
+                          <label className="flex items-center gap-2 ml-auto">
+                            <span className="text-xs text-faint">Arrived</span>
+                            <input type="number" min="0" className="field py-1.5 w-20" aria-label={`Arrived from ${s.name}`} value={got[r.key] ?? ""} onChange={(e) => setGot({ ...got, [r.key]: e.target.value })} />
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 pt-2 border-t border-kraft text-sm">
+                    {!last ? (
+                      <span className="text-faint">No stock count on record for {s.name}, so there's nothing to take these off. The arrival still goes in their log.</span>
+                    ) : (
+                      <label className="flex items-start gap-2">
+                        <input type="checkbox" className="mt-1" checked={!!take[s.id]} onChange={(e) => setTake({ ...take, [s.id]: e.target.checked })} />
+                        <span>
+                          Take these off their count from {shortDate(last.at.slice(0, 10))}: <b>{unitsText(last.stock)}</b> → <b>{unitsText(a.next)}</b>
+                          {countedSince(s.id) && <span className="block text-xs text-warn">Their last count came in after the pickup, so it may already leave these out. Left unticked for that reason.</span>}
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap gap-2 mt-4">
+            <Btn kind="primary" onClick={confirm} disabled={saving}><Check size={14} /> {saving ? "Saving…" : "Confirm arrival"}</Btn>
+            <Btn onClick={() => setOpen(false)} disabled={saving}>Cancel</Btn>
+          </div>
+        </Modal>
+      )}
+    </Section>
+  );
+}
 
 /* Make the private link the driver opens on his phone, and watch what he
    records at each stop: counts, photos and the vendor's signature. */

@@ -558,7 +558,7 @@ function ActivityLog({ vendor, acts, me }) {
         {acts.map((a) => (
           <div key={a.id} className="py-3 group">
             <div className="flex items-center gap-2 text-xs text-faint">
-              <Pill>{KINDS.find((k) => k.id === a.kind)?.label || a.kind}</Pill>
+              <Pill>{KINDS.find((k) => k.id === a.kind)?.label || (a.kind === "pickup" ? "Pickup" : a.kind)}</Pill>
               <span>{new Date(a.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
               {a.by && <span>· {a.by}</span>}
               <button onClick={() => { if (confirm("Delete this entry?")) deleteActivity(a.id); }} className="ml-auto opacity-0 group-hover:opacity-100 hover:text-redwood"><Trash2 size={13} /></button>

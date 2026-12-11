@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { hasCount } from "./lib/vendorPage";
 import {
   KV, kvGet, kvUpdate, selectAll, upsertRow, insertRow, updateRow, deleteRow, uid, nextNumber,
 } from "./lib/db";
@@ -81,7 +82,7 @@ export function DataProvider({ children }) {
       .map((s) => {
         const pv = byId[s.id] || { supplier_id: s.id, prices: {}, contacts: [] };
         const acts = d.activities.filter((a) => a.supplier_id === s.id);
-        const lastStock = acts.find((a) => a.stock && Object.values(a.stock).some((v) => Number(v) > 0));
+        const lastStock = acts.find(hasCount);
         return { ...s, pv, lastActivity: acts[0] || null, lastStock: lastStock || null, activityCount: acts.length };
       })
       .sort((a, b) => (a.pv.tier || 9) - (b.pv.tier || 9) || a.name.localeCompare(b.name));

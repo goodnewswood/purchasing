@@ -25,6 +25,13 @@ export const vendorWorkFor = (settings, supplierId) => settings?.[VENDOR_WORK_PR
 // rest (4 ft, painted, ...) when the vendor adds another type.
 export const STOCK_KEYS = ["165", "185", "186", "164", "166", "184", "165P", "185P", "186P", "164P", "166P", "184P"];
 export const MAIN_STOCK_KEYS = ["165", "185", "186"];
+// A stock count is any logged entry with numbers in it. Usually that means
+// some units, but when a truck takes everything, the count left behind is
+// all zeros, and that still counts: it's how we know they're empty now.
+export const hasCount = (a) => !!a?.stock && Object.keys(a.stock).length > 0;
+// The stock box a truck line comes out of: 185, or 185P when painted.
+// Douglas fir isn't counted by the unit, so it has none.
+export const stockKeyFor = (line) => (line.size === "DF" ? null : `${line.size}${line.finish === "painted" ? "P" : ""}`);
 export const stockSize = (k) => String(k).replace(/P$/, "");
 export const stockFinish = (k) => (/P$/.test(k) ? "painted" : "natural");
 // "150 boards of 1x8 x 5'" lines, for the activity log.
@@ -90,7 +97,7 @@ export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks
   const myActs = activities.filter((a) => a.supplier_id === id).sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
   const sent = work.counts || [];
   const sentFor = (a) => sent.find((c) => c.activityId === a.id);
-  const counts = myActs.filter((a) => (a.stock && Object.values(a.stock).some((n) => Number(n) > 0)) || sentFor(a)?.partials?.length).slice(0, 25).map((a) => {
+  const counts = myActs.filter((a) => hasCount(a) || sentFor(a)?.partials?.length).slice(0, 25).map((a) => {
     const mine = sentFor(a);
     const partials = mine?.partials || [];
     return {

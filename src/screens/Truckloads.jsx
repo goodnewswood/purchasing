@@ -515,7 +515,12 @@ const at = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "num
 
    Starts from what the driver says he loaded, else the plan. A vendor
    whose last count came in after the pickup is left alone by default: that
-   count probably already leaves out what we took. */
+   count probably already leaves out what we took.
+
+   Not every unit is a full one. "Arrived" is full units; a partial unit, or
+   one with some other number of boards, goes in as its own board count
+   (arrivedOdd). It comes off the vendor's count as its share of a full
+   unit, so 150 boards of a 300-board size is half a unit. */
 function ArrivalPanel({ t, live, order, dirty, persist }) {
   const { activities, logActivity, settings } = useData();
   const [me] = useMe();
@@ -532,7 +537,21 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
   const latestOf = (sid) => activities.filter((a) => a.supplier_id === sid && hasCount(a)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
 
   const [got, setGot] = useState({});
+  const [odd, setOdd] = useState({}); // line key -> board counts of partial or odd-size units
   const [take, setTake] = useState({});
+  // Boards in a full unit of this line, if the size has a standard.
+  const perUnitOf = (r) => Number(r.perUnit) || sizeOf(r.size).boardsPerUnit || 0;
+  const oddOf = (r) => (odd[r.key] || []).map((b) => Number(b) || 0).filter((b) => b > 0);
+  // What came off the truck for a line, in units: full ones plus each odd one's share of a full unit.
+  const unitsIn = (r) => {
+    const per = perUnitOf(r);
+    const part = oddOf(r).reduce((x, b) => x + (per ? b / per : 1), 0);
+    return (Number(got[r.key]) || 0) + Math.round(part * 100) / 100;
+  };
+  const oddText = (r) => {
+    const o = oddOf(r);
+    return o.length ? ` + ${o.length} odd unit${o.length === 1 ? "" : "s"} (${o.map((b) => `${num(b)} bd`).join(", ")})` : "";
+  };
   // Did this vendor send a count after we picked up from them?
   const countedSince = (sid) => {
     const last = latestOf(sid);
@@ -543,7 +562,7 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
     const g = {}, k = {};
     live.forEach((r) => { g[r.key] = String(loadedOf(r) ?? r.units); });
     order.forEach((s) => { k[s.id] = !!latestOf(s.id) && !countedSince(s.id); });
-    setGot(g); setTake(k); setOpen(true);
+    setGot(g); setOdd({}); setTake(k); setOpen(true);
   };
 
   // A vendor's count after this truck: their last count less what arrived.
@@ -554,7 +573,7 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
     live.filter((r) => r.supplierId === sid).forEach((r) => {
       const key = stockKeyFor(r);
       if (!key) return;
-      next[key] = Math.max(0, (Number(next[key]) || 0) - (Number(got[r.key]) || 0));
+      next[key] = Math.max(0, Math.round(((Number(next[key]) || 0) - unitsIn(r)) * 100) / 100);
     });
     return { last, next };
   };
@@ -567,13 +586,15 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
       // The truck is marked arrived first, so if anything after fails,
       // the button is gone and the units can't come off twice.
       const picks = (t.picks || []).filter((p) => p.supplierId).map((p) => (
-        live.some((r) => r.key === p.key) ? { ...p, arrived: Number(got[p.key]) || 0, arrivedAt: at, arrivedBy: me || "" } : p
+        live.some((r) => r.key === p.key)
+          ? { ...p, arrived: Number(got[p.key]) || 0, arrivedOdd: oddOf(p).length ? oddOf(p) : undefined, arrivedAt: at, arrivedBy: me || "" }
+          : p
       ));
       const after = Object.fromEntries(order.map((s) => [s.id, take[s.id] ? afterFor(s.id) : null]));
       await persist({ status: "delivered", picks });
       for (const s of order) {
         const lines = live.filter((r) => r.supplierId === s.id);
-        const took = lines.map((r) => `${Number(got[r.key]) || 0} × ${r.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(r))}`).join(", ");
+        const took = lines.map((r) => `${Number(got[r.key]) || 0} × ${r.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(r))}${oddText(r)}`).join(", ");
         const a = after[s.id];
         await logActivity({
           supplier_id: s.id, kind: "pickup", by: me || null,
@@ -596,12 +617,13 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
         <div className="text-sm text-faint mb-2">Confirmed {at(arrival.arrivedAt)}{arrival.arrivedBy ? ` by ${arrival.arrivedBy}` : ""}. The units came off each vendor's stock count (see their activity log).</div>
         <div className="space-y-0.5 text-sm">
           {(t.picks || []).filter((p) => p.arrivedAt).map((p) => {
-            const d = Number(p.arrived) - Number(p.units);
+            const oddN = (p.arrivedOdd || []).length;
+            const d = Number(p.arrived) + oddN - Number(p.units);
             return (
               <div key={p.key} className="flex flex-wrap gap-3">
                 <span className="w-44 font-semibold">{order.find((s) => s.id === p.supplierId)?.name || "Vendor"}</span>
                 <span className="w-28">{p.size}{p.finish === "painted" ? " painted" : ""}</span>
-                <span>{p.arrived} arrived</span>
+                <span>{p.arrived} arrived{oddN ? ` + ${oddN} odd (${p.arrivedOdd.map((b) => `${num(b)} bd`).join(", ")})` : ""}</span>
                 {d !== 0 && <span className="text-warn font-semibold">({d < 0 ? `${-d} short of` : `${d} more than`} the {p.units} planned)</span>}
               </div>
             );
@@ -636,9 +658,25 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
                           <span className="w-36">{r.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(r))}{r.desc ? ` · ${r.desc}` : ""}</span>
                           <span className="text-faint">Planned {r.units}{loaded !== null ? ` · driver loaded ${loaded}` : ""}</span>
                           <label className="flex items-center gap-2 ml-auto">
-                            <span className="text-xs text-faint">Arrived</span>
+                            <span className="text-xs text-faint">Full units</span>
                             <input type="number" min="0" className="field py-1.5 w-20" aria-label={`Arrived from ${s.name}`} value={got[r.key] ?? ""} onChange={(e) => setGot({ ...got, [r.key]: e.target.value })} />
                           </label>
+                          <div className="basis-full pl-4 space-y-1">
+                            {(odd[r.key] || []).map((b, i) => (
+                              <div key={i} className="flex items-center gap-2 justify-end">
+                                <span className="text-xs text-faint">Partial or odd-size unit</span>
+                                <input type="number" min="1" inputMode="numeric" className="field py-1.5 w-24" aria-label="Boards in this unit" placeholder="boards" autoFocus={b === ""}
+                                  value={b} onChange={(e) => setOdd({ ...odd, [r.key]: odd[r.key].map((x, j) => (j === i ? e.target.value : x)) })} />
+                                <span className="text-xs text-faint w-28">{perUnitOf(r) && Number(b) > 0 ? `boards (${Math.round((Number(b) / perUnitOf(r)) * 100) / 100} of a unit)` : `boards${perUnitOf(r) ? ` (full is ${perUnitOf(r)})` : ""}`}</span>
+                                <button aria-label="Remove this unit" className="text-faint hover:text-ink" onClick={() => setOdd({ ...odd, [r.key]: odd[r.key].filter((_, j) => j !== i) })}><Trash2 size={14} /></button>
+                              </div>
+                            ))}
+                            <div className="flex justify-end">
+                              <button className="text-xs underline text-faint" onClick={() => setOdd({ ...odd, [r.key]: [...(odd[r.key] || []), ""] })}>
+                                <Plus size={12} className="inline -mt-0.5" /> Add a partial or odd-size unit
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       );
                     })}

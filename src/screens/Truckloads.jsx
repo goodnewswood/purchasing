@@ -234,8 +234,11 @@ function Builder({ id }) {
       notes: t.notes || null, picks: t.picks.filter((p) => p.supplierId), route: t.route_locked ? { locked: true, order: order.map((s) => s.id) } : order.map((s) => s.id),
       zone_ids: zoneIds, po_ids: t.po_ids || [], broker: t.broker || brokers[0]?.name || null, ...extra,
     };
+    const wasOut = ["picked_up", "delivered"].includes(existing?.status);
     let saved = await saveTruckload(row);
-    try { saved = await takeOffAtPickup(saved, { activities, settings, logActivity, saveTruckload, me }); }
+    // Only on the save that moves it to Picked up or Delivered, so trucks
+    // closed out before this existed don't take units off again.
+    try { if (!wasOut) saved = await takeOffAtPickup(saved, { activities, settings, logActivity, saveTruckload, me }); }
     catch (e) { alert(`The truck saved, but its units didn't all come off the vendors' counts: ${e?.message || e}. Check their activity logs.`); }
     setT((cur) => ({ ...cur, ...saved, route: cur.route, route_locked: cur.route_locked, picks: saved.picks.length ? saved.picks : [blankPick()] }));
     setDirty(false);

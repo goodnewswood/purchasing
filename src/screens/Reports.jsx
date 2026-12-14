@@ -7,7 +7,7 @@ import {
 import { BarChart3, Table2 } from "lucide-react";
 import { useData } from "../store.jsx";
 import { money, num } from "../lib/format";
-import { SIZES, tierLabel } from "../lib/catalog";
+import { SIZES, tierLabel, skuKey } from "../lib/catalog";
 import { PageHeader, Stat } from "../ui.jsx";
 
 /* Twelve reports on what we spend and who we buy from. Money comes from the
@@ -126,7 +126,7 @@ export default function Reports() {
     const fromPOs = pos.filter((p) => !p.archived).map((p) => {
       const bySize = {};
       (p.lines || []).forEach((l) => {
-        const size = String(l.sizeLabel || "").replace(/RAW$/i, "");
+        const size = skuKey(l.sizeLabel).replace(/RAW$/i, "");
         bySize[size] = (bySize[size] || 0) + (Number(l.boardCount) || 0) * (Number(l.copies) || 1);
       });
       return {
@@ -189,7 +189,7 @@ export default function Reports() {
   const r12 = ["165", "166", "185", "186", "164", "184", "DF"].map((s) => {
     const avail = Object.values(latest).reduce((t, a) => t + (Number(a.stock?.[s]) || 0) + (Number(a.stock?.[`${s}p`]) || 0), 0);
     const onOrder = pos.filter((p) => p.status === "ordered" && !p.archived && inRange(p.date))
-      .reduce((t, p) => t + (p.lines || []).filter((l) => String(l.sizeLabel).replace(/RAW$/i, "") === s).reduce((u, l) => u + (Number(l.copies) || 0), 0), 0);
+      .reduce((t, p) => t + (p.lines || []).filter((l) => skuKey(l.sizeLabel).replace(/RAW$/i, "") === s).reduce((u, l) => u + (Number(l.copies) || 0), 0), 0);
     return { name: s, "Vendors have": avail, "On order": onOrder };
   }).filter((r) => r["Vendors have"] || r["On order"]);
 

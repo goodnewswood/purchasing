@@ -1,4 +1,4 @@
-import { SIZES, FINISHES, sizeOf, priceFor } from "./catalog.js";
+import { SIZES, FINISHES, sizeOf, priceFor, skuKey } from "./catalog.js";
 import { poGoods, poBoards } from "./po.js";
 
 /* The vendor's own page and the office preview both build the vendor's view
@@ -121,7 +121,7 @@ export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks
     ...myPOs.map((p) => ({
       id: p.id, date: p.date || null, ref: p.number, boards: poBoards(p),
       lbs: (p.lines || []).reduce((s, l) => s + lineBf(l), 0) * lbsPerBf,
-      detail: (p.lines || []).map((l) => `${l.copies || 1} × ${String(l.sizeLabel || "").replace(/\s*RAW$/i, "")}${l.finish && l.finish !== "natural" ? ` ${l.finish}` : ""}`).join(", "),
+      detail: (p.lines || []).map((l) => `${l.copies || 1} × ${skuKey(l.sizeLabel).replace(/\s*RAW$/i, "")}${l.finish && l.finish !== "natural" ? ` ${l.finish}` : ""}`).join(", "),
       amount: poGoods(p), paid: isPaid(p.paymentStatus), paidVia: p.paidVia || null, coming: p.status === "ordered",
     })),
     ...sheet.map((p) => ({

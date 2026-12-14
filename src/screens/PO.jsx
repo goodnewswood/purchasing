@@ -4,6 +4,7 @@ import { useData } from "../store.jsx";
 import { uid } from "../lib/db";
 import { money, num, longDate, formatPhone } from "../lib/format";
 import { poSubtotal, poDiscount, poGoods, poBoards, poDiscountPct } from "../lib/po";
+import { sameSku } from "../lib/catalog";
 import { PageHeader, Section, Field, Btn, Pill } from "../ui.jsx";
 
 /* One purchase order: edit it, then print it. Edits merge into the shared
@@ -53,7 +54,7 @@ export default function PO({ id }) {
     try {
       const lines = d.lines.filter((l) => (l.sizeLabel || "").trim() || l.description).map((l) => {
         const { key, perBoard, flat, ...rest } = l; // eslint-disable-line no-unused-vars
-        const match = products.find((p) => p.sku === rest.sizeLabel);
+        const match = products.find((p) => sameSku(p.sku, rest.sizeLabel));
         return { ...rest, productId: match?.id ?? rest.productId ?? null, boardCount: Number(rest.boardCount) || 0, copies: Math.max(1, Math.floor(Number(rest.copies) || 1)), cost: lineCost(l), ...(rest.description ? {} : { description: undefined }) };
       });
       const changes = {

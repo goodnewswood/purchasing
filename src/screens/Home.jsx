@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Phone, CalendarClock, PackageOpen, AlertTriangle, ArrowRight, Check } from "lucide-react";
 import { useData } from "../store.jsx";
-import { MAIN_SIZES, sizeOf } from "../lib/catalog";
+import { MAIN_SIZES, sizeOf, skuKey } from "../lib/catalog";
 import { shortDate, daysSince, daysUntil, num, formatPhone, money } from "../lib/format";
 import { today } from "../lib/db";
 import { go } from "../lib/nav";
@@ -42,7 +42,7 @@ export default function Home() {
   const inboundUnits = inbound.reduce((s, p) => s + (p.lines || []).reduce((x, l) => x + (Number(l.copies) || 0), 0), 0);
 
   // Units on open POs by size (185RAW counts toward 185).
-  const onOrder = (size) => inbound.reduce((s, p) => s + (p.lines || []).filter((l) => String(l.sizeLabel || "").replace(/RAW$/i, "").startsWith(size)).reduce((x, l) => x + (Number(l.copies) || 0), 0), 0);
+  const onOrder = (size) => inbound.reduce((s, p) => s + (p.lines || []).filter((l) => skuKey(l.sizeLabel).replace(/RAW$/i, "").startsWith(size)).reduce((x, l) => x + (Number(l.copies) || 0), 0), 0);
   const truckFor = (p) => truckloads.find((tl) => (tl.po_ids || []).includes(p.id));
   const vName = (id) => vendors.find((v) => v.id === id)?.name || "Unknown vendor";
 
@@ -100,7 +100,7 @@ export default function Home() {
                   <a href={`#/po/${p.id}`} className="font-mono text-xs font-semibold text-redwood underline underline-offset-2">{p.number}</a>
                   <button onClick={() => go(`vendors/${p.supplierId}`)} className="font-semibold hover:underline">{vName(p.supplierId)}</button>
                   <span className="flex flex-wrap gap-1.5">
-                    {(p.lines || []).map((l, i) => <Pill key={i}>{l.copies} × {String(l.sizeLabel || "").replace(/RAW$/i, "")}</Pill>)}
+                    {(p.lines || []).map((l, i) => <Pill key={i}>{l.copies} × {skuKey(l.sizeLabel).replace(/RAW$/i, "")}</Pill>)}
                   </span>
                   <span className="ml-auto flex items-center gap-2 text-xs">
                     {tl && <a href={`#/truckloads/${tl.id}`} className="font-mono text-faint underline">{tl.number}</a>}

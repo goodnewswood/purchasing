@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Search, Plus, ChevronLeft, MapPin, Phone, Mail, Trash2, Check, Loader2, Navigation } from "lucide-react";
 import { useData } from "../store.jsx";
-import { SIZES, MAIN_SIZES, FINISHES, TIERS, STORAGE } from "../lib/catalog";
+import { SIZES, MAIN_SIZES, FINISHES, TIERS, STORAGE, skuKey } from "../lib/catalog";
 import { geocode, zoneForAddress } from "../lib/route";
 import { money, shortDate, daysSince, num, formatPhone, telHref } from "../lib/format";
 import { today } from "../lib/db";
@@ -251,7 +251,7 @@ function VendorDetail({ id, me }) {
                       <Pill tone={p.pickupDate ? "gold" : "warn"}>{p.pickupDate ? `Pickup ${shortDate(p.pickupDate)}` : "Ordered"}</Pill>
                       <span className="font-semibold">{money(poGoods(p))}</span>
                     </div>
-                    <div className="text-xs text-faint mt-0.5">{(p.lines || []).map((l) => `${l.copies} × ${String(l.sizeLabel || "").replace(/RAW$/i, "")}`).join(", ")}</div>
+                    <div className="text-xs text-faint mt-0.5">{(p.lines || []).map((l) => `${l.copies} × ${skuKey(l.sizeLabel).replace(/RAW$/i, "")}`).join(", ")}</div>
                   </a>
                 ))}
               </div>

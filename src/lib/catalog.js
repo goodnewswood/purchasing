@@ -59,10 +59,19 @@ export function skuFor(size, products) {
     const df = products.find((p) => /doug/i.test(p.sku || "") && !p.archived);
     return { sku: df?.sku || "DOUG FIR", productId: df?.id || null };
   }
+  // Redwood SKUs start with RW- now (RW-185RAW), but a PO line keeps the
+  // plain size label (185RAW): reports and the supply board read the size
+  // off it. The product it receives into is found either way.
   const want = `${size}RAW`;
-  const hit = products.find((p) => (p.sku || "").toUpperCase() === want && !p.archived);
+  const hit = products.find((p) => sameSku(p.sku, want) && !p.archived);
   return { sku: want, productId: hit?.id || null };
 }
+
+/* Species codes lead every wood SKU (Ero, Dec 14): RW- for redwood, DF- for
+   Doug fir. Old POs still say 185RAW, so a leading RW- is ignored when two
+   SKUs are compared. */
+export const skuKey = (s) => String(s || "").trim().toUpperCase().replace(/^RW-/, "");
+export const sameSku = (a, b) => !!a && !!b && skuKey(a) === skuKey(b);
 
 export const TIERS = [
   { id: 1, label: "Tier 1", blurb: "Truckload producers" },

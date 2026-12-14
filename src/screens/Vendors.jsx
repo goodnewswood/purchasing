@@ -82,6 +82,7 @@ function VendorList() {
             <tr className="text-[11px] uppercase tracking-wider text-faint font-mono">
               <th className="px-4 py-2.5">Vendor</th>
               <th className="px-2 py-2.5 hidden sm:table-cell">Zone</th>
+              <th className="px-2 py-2.5 text-center">Crews</th>
               <th className="px-2 py-2.5 hidden md:table-cell">Contact</th>
               <th className="px-2 py-2.5 hidden lg:table-cell">Prices ($/bd)</th>
               <th className="px-4 py-2.5 text-right">Last contact</th>
@@ -102,6 +103,13 @@ function VendorList() {
                   {!v.pv.pickup_address && <div className="text-xs text-faint mt-0.5">No pickup address</div>}
                 </td>
                 <td className="px-2 py-3 hidden sm:table-cell text-ink-2">{zoneName(v.pv.zone_id) || <span className="text-faint">None</span>}</td>
+                {/* How many crews pull wood for them: the number on their profile,
+                    or the older note from Office when no number is set yet. */}
+                <td className="px-2 py-3 text-center">
+                  {v.pv.crews != null && v.pv.crews !== ""
+                    ? <span className="font-bold">{v.pv.crews}</span>
+                    : v.crews ? <span className="text-xs text-faint">{v.crews}</span> : <span className="text-faint">-</span>}
+                </td>
                 <td className="px-2 py-3 hidden md:table-cell">
                   <div>{v.contact || <span className="text-faint">None</span>}</div>
                   <div className="text-xs text-faint font-mono">{formatPhone(v.phone)}</div>

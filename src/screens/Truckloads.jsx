@@ -99,13 +99,71 @@ function TruckList() {
   );
 }
 
+/* ---------------- Taking units off vendor counts ---------------- */
+
+const round2 = (n) => Math.round(n * 100) / 100;
+const unitsText = (stock) => Object.entries(stock || {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} × ${stockLabel(k)}`).join(", ") || "none";
+const latestCount = (activities, sid) => activities.filter((a) => a.supplier_id === sid && hasCount(a)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+// Newest count the vendor gave us, leaving out the ones a truck made.
+const latestTold = (activities, sid) => activities.filter((a) => a.supplier_id === sid && hasCount(a) && a.kind !== "pickup").sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+
+/* The first time a truck is saved as Picked up or Delivered, what it took
+   comes off each vendor's count, once (Leo, Dec 14: buying 8 units from
+   Fremont Fence left them still showing 8). It takes what the driver says
+   he loaded, else the plan. A vendor who sent a new count after the pickup
+   is left alone, since that count already leaves these out. Truck arrived
+   later only fixes any difference from what came off here. */
+async function takeOffAtPickup(saved, { activities, settings, logActivity, saveTruckload, me }) {
+  if (!["picked_up", "delivered"].includes(saved.status)) return saved;
+  const picks = saved.picks || [];
+  if (picks.some((p) => p.takenAt || p.arrivedAt)) return saved;
+  const lines = picks.filter((p) => p.supplierId && Number(p.units) > 0);
+  if (!lines.length) return saved;
+  const driver = driverLinksFor(settings, saved.id)[0]?.progress || {};
+  const at = new Date().toISOString();
+  const loadedOf = (p) => {
+    const got = driver.stops?.[p.supplierId]?.loaded?.[p.key];
+    return got !== undefined && got !== "" ? Number(got) || 0 : Number(p.units) || 0;
+  };
+  const pickedAt = (sid) => driver.stops?.[sid]?.doneAt || (saved.date ? `${saved.date}T23:59:59` : at);
+  // Marked first, so if a log entry fails the units can't come off twice.
+  const row = await saveTruckload({
+    ...saved,
+    picks: picks.map((p) => (lines.includes(p) ? { ...p, taken: loadedOf(p), takenAt: at } : p)),
+  });
+  for (const sid of [...new Set(lines.map((p) => p.supplierId))]) {
+    const mine = lines.filter((p) => p.supplierId === sid);
+    const last = latestCount(activities, sid);
+    const told = latestTold(activities, sid);
+    const fresh = !!told && told.at > pickedAt(sid);
+    const took = mine.map((p) => `${loadedOf(p)} × ${p.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(p))}`).join(", ");
+    let next = null;
+    if (last && !fresh) {
+      next = { ...last.stock };
+      mine.forEach((p) => {
+        const k = stockKeyFor(p);
+        if (k) next[k] = Math.max(0, round2((Number(next[k]) || 0) - loadedOf(p)));
+      });
+    }
+    await logActivity({
+      supplier_id: sid, kind: "pickup", by: me || null,
+      summary: next
+        ? `Truck ${saved.number} picked up ${took}. Count was ${unitsText(last.stock)}, now ${unitsText(next)}.`
+        : `Truck ${saved.number} picked up ${took}. ${last ? "They sent a count after the pickup, so it was left as is." : "No stock count on record, so nothing came off."}`,
+      stock: next,
+    }, { record: false });
+  }
+  return row;
+}
+
 /* ---------------- Builder ---------------- */
 
 const blankPick = () => ({ key: uid(), supplierId: "", size: "185", finish: "natural", units: "", perUnit: "", bfPerUnit: "", price: "", wet: false });
 
 function Builder({ id }) {
   const data = useData();
-  const { vendors, truckloads, products, settings, zones, saveTruckload, deleteTruckload, createPOs } = data;
+  const { vendors, truckloads, products, settings, zones, activities, logActivity, saveTruckload, deleteTruckload, createPOs } = data;
+  const [me] = useMe();
   const existing = id ? truckloads.find((t) => t.id === id) : null;
   const truck = settings.truck || { maxLbs: 48000, spots: 32, courses: 8, perCourse: 4, lbsPerBf: 1.5, wetFactor: 1 };
   const shop = settings.shop || {};
@@ -176,7 +234,9 @@ function Builder({ id }) {
       notes: t.notes || null, picks: t.picks.filter((p) => p.supplierId), route: t.route_locked ? { locked: true, order: order.map((s) => s.id) } : order.map((s) => s.id),
       zone_ids: zoneIds, po_ids: t.po_ids || [], broker: t.broker || brokers[0]?.name || null, ...extra,
     };
-    const saved = await saveTruckload(row);
+    let saved = await saveTruckload(row);
+    try { saved = await takeOffAtPickup(saved, { activities, settings, logActivity, saveTruckload, me }); }
+    catch (e) { alert(`The truck saved, but its units didn't all come off the vendors' counts: ${e?.message || e}. Check their activity logs.`); }
     setT((cur) => ({ ...cur, ...saved, route: cur.route, route_locked: cur.route_locked, picks: saved.picks.length ? saved.picks : [blankPick()] }));
     setDirty(false);
     setSaving(false);
@@ -554,17 +614,20 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
   };
   // Did this vendor send a count after we picked up from them?
   const countedSince = (sid) => {
-    const last = latestOf(sid);
+    const last = latestTold(activities, sid);
     const pickedAt = driver.stops?.[sid]?.doneAt || (t.date ? `${t.date}T23:59:59` : "");
     return !!last && !!pickedAt && last.at > pickedAt;
   };
   const start = () => {
     const g = {}, k = {};
     live.forEach((r) => { g[r.key] = String(loadedOf(r) ?? r.units); });
-    order.forEach((s) => { k[s.id] = !!latestOf(s.id) && !countedSince(s.id); });
+    // Already taken off at pickup: left unset, so the box follows whether
+    // what arrived differs from what came off (see takeOf).
+    order.forEach((s) => { if (!live.some((r) => r.supplierId === s.id && r.takenAt)) k[s.id] = !!latestOf(s.id) && !countedSince(s.id); });
     setGot(g); setOdd({}); setTake(k); setOpen(true);
   };
 
+  const takeOf = (sid) => take[sid] ?? (!!latestOf(sid) && live.some((r) => r.supplierId === sid && r.takenAt && unitsIn(r) !== (Number(r.taken) || 0)));
   // A vendor's count after this truck: their last count less what arrived.
   const afterFor = (sid) => {
     const last = latestOf(sid);
@@ -573,12 +636,11 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
     live.filter((r) => r.supplierId === sid).forEach((r) => {
       const key = stockKeyFor(r);
       if (!key) return;
-      next[key] = Math.max(0, Math.round(((Number(next[key]) || 0) - unitsIn(r)) * 100) / 100);
+      const already = r.takenAt ? Number(r.taken) || 0 : 0;
+      next[key] = Math.max(0, Math.round(((Number(next[key]) || 0) - (unitsIn(r) - already)) * 100) / 100);
     });
     return { last, next };
   };
-  const unitsText = (stock) => Object.entries(stock || {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} × ${stockLabel(k)}`).join(", ") || "none";
-
   const confirm = async () => {
     setSaving(true);
     try {
@@ -590,7 +652,7 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
           ? { ...p, arrived: Number(got[p.key]) || 0, arrivedOdd: oddOf(p).length ? oddOf(p) : undefined, arrivedAt: at, arrivedBy: me || "" }
           : p
       ));
-      const after = Object.fromEntries(order.map((s) => [s.id, take[s.id] ? afterFor(s.id) : null]));
+      const after = Object.fromEntries(order.map((s) => [s.id, takeOf(s.id) ? afterFor(s.id) : null]));
       await persist({ status: "delivered", picks });
       for (const s of order) {
         const lines = live.filter((r) => r.supplierId === s.id);
@@ -686,9 +748,11 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
                       <span className="text-faint">No stock count on record for {s.name}, so there's nothing to take these off. The arrival still goes in their log.</span>
                     ) : (
                       <label className="flex items-start gap-2">
-                        <input type="checkbox" className="mt-1" checked={!!take[s.id]} onChange={(e) => setTake({ ...take, [s.id]: e.target.checked })} />
+                        <input type="checkbox" className="mt-1" checked={takeOf(s.id)} onChange={(e) => setTake({ ...take, [s.id]: e.target.checked })} />
                         <span>
-                          Take these off their count from {shortDate(last.at.slice(0, 10))}: <b>{unitsText(last.stock)}</b> → <b>{unitsText(a.next)}</b>
+                          {lines.some((r) => r.takenAt)
+                            ? <>Already taken off at pickup. Fix their count for any difference: <b>{unitsText(last.stock)}</b> → <b>{unitsText(a.next)}</b></>
+                            : <>Take these off their count from {shortDate(last.at.slice(0, 10))}: <b>{unitsText(last.stock)}</b> → <b>{unitsText(a.next)}</b></>}
                           {countedSince(s.id) && <span className="block text-xs text-warn">Their last count came in after the pickup, so it may already leave these out. Left unticked for that reason.</span>}
                         </span>
                       </label>

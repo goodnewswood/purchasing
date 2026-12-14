@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Search, Plus, ChevronLeft, MapPin, Phone, Mail, Trash2, Check, Loader2, Navigation } from "lucide-react";
 import { useData } from "../store.jsx";
-import { SIZES, MAIN_SIZES, FINISHES, TIERS, STORAGE, skuKey } from "../lib/catalog";
+import { SIZES, MAIN_SIZES, FINISHES, TIERS, STORAGE, skuKey, sizeOf, priceFor } from "../lib/catalog";
 import { geocode, zoneForAddress } from "../lib/route";
 import { money, shortDate, daysSince, num, formatPhone, telHref } from "../lib/format";
 import { today } from "../lib/db";
@@ -9,7 +9,7 @@ import { go } from "../lib/nav";
 import { poGoods } from "../lib/po";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import VendorPagePanel from "./VendorPagePanel.jsx";
-import { vendorWorkFor, POINTS } from "../lib/vendorPage.js";
+import { vendorWorkFor, POINTS, STOCK_KEYS, hasCount, stockKeyFor, stockLabel, stockSize, stockFinish } from "../lib/vendorPage.js";
 
 export default function Vendors({ id, me }) {
   return id ? <VendorDetail id={id} me={me} /> : <VendorList />;
@@ -160,7 +160,7 @@ function Blur({ value, onSave, className = "field", multiline, format, ...rest }
 }
 
 function VendorDetail({ id, me }) {
-  const { vendors, zones, pos, purchases, activities, saveProfile, saveSupplier } = useData();
+  const { vendors, zones, pos, purchases, activities, truckloads, saveProfile, saveSupplier } = useData();
   const v = vendors.find((x) => x.id === id);
   const [locating, setLocating] = useState(false);
   const [locMsg, setLocMsg] = useState("");
@@ -239,6 +239,8 @@ function VendorDetail({ id, me }) {
           <div><div className="text-[11px] font-mono text-kraft-dark">OPEN POS</div><div className="text-lg font-bold">{theirPOs.filter((p) => p.status === "ordered").length}</div></div>
         </div>
       </div>
+
+      <Inventory vendor={v} acts={acts} truckloads={truckloads} me={me} />
 
       <div className="grid lg:grid-cols-5 gap-5">
         <div className="lg:col-span-3 space-y-5">
@@ -506,6 +508,99 @@ function PriceGrid({ vendor, onSave }) {
   );
 }
 
+/* What the vendor has right now, up top. It's their newest count: one
+   they logged or sent, or what was left after a truck took units (see
+   takeOffAtPickup in Truckloads). Update count is for when we hear a new
+   number, or buy from them some other way. */
+function Inventory({ vendor, acts, truckloads, me }) {
+  const { logActivity } = useData();
+  const last = acts.filter(hasCount).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
+  const stock = last?.stock || {};
+  const [edit, setEdit] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const unitValue = (k) => priceFor(vendor.pv, stockSize(k), stockFinish(k)) * sizeOf(stockSize(k)).boardsPerUnit;
+  const lines = STOCK_KEYS.filter((k) => Number(stock[k]) > 0);
+  const value = lines.reduce((s, k) => s + Number(stock[k]) * unitValue(k), 0);
+  // Trucks booked to pick up here that haven't taken their units yet.
+  const coming = (truckloads || [])
+    .filter((t) => t.status !== "delivered" && t.status !== "picked_up")
+    .map((t) => ({ t, picks: (t.picks || []).filter((p) => p.supplierId === vendor.id && Number(p.units) > 0 && !p.takenAt) }))
+    .filter((x) => x.picks.length);
+  const how = !last ? "" : last.kind === "pickup" ? "after a truck picked up" : last.kind === "count" ? "updated by hand" : `from a ${last.kind}`;
+
+  // The editor shows the usual sizes plus anything they have now.
+  const editKeys = [...new Set(["165", "166", "185", "186", "185P", "186P", ...lines])].sort((a, b) => STOCK_KEYS.indexOf(a) - STOCK_KEYS.indexOf(b));
+  const open = () => setEdit(Object.fromEntries(editKeys.map((k) => [k, stock[k] != null ? String(stock[k]) : ""])));
+  const save = async () => {
+    setSaving(true);
+    try {
+      // A full count: blanks are zero, so sold-out sizes drop off.
+      const next = Object.fromEntries(Object.entries(edit).map(([k, n]) => [k, Math.max(0, Number(n) || 0)]));
+      const text = (st) => Object.entries(st || {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} × ${stockLabel(k)}`).join(", ") || "none";
+      await logActivity({
+        supplier_id: vendor.id, kind: "count", by: me || null,
+        summary: `Count updated. Was ${text(stock)}, now ${text(next)}.`,
+        stock: next,
+      });
+      setEdit(null);
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <Section
+      title="Current inventory"
+      action={!edit && <Btn kind="soft" onClick={open}>Update count</Btn>}
+    >
+      {edit ? (
+        <div className="space-y-3">
+          <div className="text-sm text-faint">Units they have now. Leave a size blank if they have none.</div>
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+            {editKeys.map((k) => (
+              <label key={k} className="block">
+                <span className="text-[11px] font-mono text-faint">{stockLabel(k)}</span>
+                <input type="number" min="0" step="any" inputMode="decimal" className="field py-1.5" aria-label={`Units of ${k}`}
+                  value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+              </label>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Btn onClick={() => setEdit(null)} disabled={saving}>Cancel</Btn>
+            <Btn kind="primary" onClick={save} disabled={saving}>{saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save count</Btn>
+          </div>
+        </div>
+      ) : !last ? (
+        <Empty>No count yet. Press Update count when they tell you what they have.</Empty>
+      ) : (
+        <div>
+          {lines.length ? (
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              {lines.map((k) => (
+                <div key={k}>
+                  <div className="text-2xl font-extrabold leading-tight">{num(stock[k])}</div>
+                  <div className="text-xs text-faint">{stockLabel(k)} unit{Number(stock[k]) === 1 ? "" : "s"}</div>
+                </div>
+              ))}
+              {value > 0 && (
+                <div className="sm:ml-auto sm:text-right">
+                  <div className="text-2xl font-extrabold leading-tight">{money(value)}</div>
+                  <div className="text-xs text-faint">at their prices</div>
+                </div>
+              )}
+            </div>
+          ) : <div className="text-lg font-bold">Nothing on hand</div>}
+          <div className="text-xs text-faint mt-2">As of {shortDate(last.at.slice(0, 10))}, {how}{last.by ? ` (${last.by})` : ""}.</div>
+          {coming.map(({ t, picks }) => (
+            <div key={t.id} className="text-xs mt-1">
+              <a href={`#/truckloads/${t.id}`} className="font-mono text-redwood underline underline-offset-2">{t.number}</a>
+              {" "}will take {picks.map((p) => `${p.units} × ${p.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(p))}`).join(", ")}{t.date ? ` on ${shortDate(t.date)}` : ""}. They come off when it's marked Picked up.
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 const KINDS = [{ id: "call", label: "Call" }, { id: "text", label: "Text" }, { id: "visit", label: "Visit" }, { id: "email", label: "Email" }, { id: "note", label: "Note" }];
 
 function ActivityLog({ vendor, acts, me }) {
@@ -566,7 +661,7 @@ function ActivityLog({ vendor, acts, me }) {
         {acts.map((a) => (
           <div key={a.id} className="py-3 group">
             <div className="flex items-center gap-2 text-xs text-faint">
-              <Pill>{KINDS.find((k) => k.id === a.kind)?.label || (a.kind === "pickup" ? "Pickup" : a.kind)}</Pill>
+              <Pill>{KINDS.find((k) => k.id === a.kind)?.label || { pickup: "Pickup", count: "Count" }[a.kind] || a.kind}</Pill>
               <span>{new Date(a.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
               {a.by && <span>· {a.by}</span>}
               <button onClick={() => { if (confirm("Delete this entry?")) deleteActivity(a.id); }} className="ml-auto opacity-0 group-hover:opacity-100 hover:text-redwood"><Trash2 size={13} /></button>

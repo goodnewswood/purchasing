@@ -112,11 +112,13 @@ export const PAY_METHOD_NAMES = Object.keys(PAY_METHODS);
 export const FREIGHT_PREFIX = "freight:";
 export const freightFor = (settings, id) => settings?.[FREIGHT_PREFIX + id] || {};
 
-// Everything on the truck paid and cleared: each vendor, and the broker when there's freight.
+// Everything on the truck paid or sent: each vendor, and the broker when
+// there's freight. Sent is enough to move it to Paid (Leo, Dec 15: checks
+// mailed and Zelles sent means it's done); clearing is still tracked there.
 export function allPaid(t, settings) {
-  const vendorsDone = truckVendors(t).every((sid) => isCleared(paymentFor(t, sid)));
+  const vendorsDone = truckVendors(t).every((sid) => !!paymentFor(t, sid));
   const fr = freightFor(settings, t.id);
-  const freightDone = !(Number(t.freight) > 0) || isCleared(fr.paid);
+  const freightDone = !(Number(t.freight) > 0) || !!fr.paid;
   return vendorsDone && freightDone;
 }
 
@@ -162,7 +164,8 @@ export function stationChecks(t, { vendors = [], pos = [], settings = {} }) {
     case "picked_up": return sids.map((sid) => ({ done: !!stops[sid]?.doneAt, label: `Loaded at ${name(sid)}${stops[sid]?.doneAt ? ` (${new Date(stops[sid].doneAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})` : ""}` }));
     // The freight invoice is nice to have but never holds a truck up (Leo, Dec 15).
     case "delivered": return [{ done: arrived, label: "Counts confirmed (Truck arrived)" }];
-    case "needs_payment": return [...vendorPay, ...(freightOwed ? [brokerPaid] : [])];
+    // Sent counts as done here; Paid then shows what's still waiting to clear.
+    case "needs_payment": return [...vendorPay, ...(freightOwed ? [brokerPaid] : [])].map((c) => (c.half ? { ...c, done: true, half: false } : c));
     case "paid": return [...vendorPay, ...(freightOwed ? [brokerPaid] : [])];
     default: return [];
   }

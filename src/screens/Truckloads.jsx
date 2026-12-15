@@ -121,6 +121,15 @@ function PayPanel({ t, order, dirty, persist }) {
     const ids = posFor(sid).map((p) => p.id);
     if (ids.length) await markPOsPaid(ids, payment.via);
   };
+  // Take back a payment entered by mistake (a voided check, the wrong vendor).
+  const undo = async (sid) => {
+    if (!confirm("Take this payment off the truck? The check itself, if any, stays in Checks.")) return;
+    setBusy(true);
+    try {
+      const picks = (t.picks || []).map((p) => (p.supplierId === sid ? { ...p, paid: null } : p));
+      await persist({ picks, status: "needs_payment" });
+    } finally { setBusy(false); }
+  };
   const clear = async (sid) => {
     setBusy(true);
     try { await record(sid, { ...paymentFor(t, sid), clearedAt: new Date().toISOString(), clearedBy: me || null }); } finally { setBusy(false); }
@@ -173,6 +182,7 @@ function PayPanel({ t, order, dirty, persist }) {
                         <Pill tone="gold">Sent {money(paid.amount)} by {paid.via}{paid.date ? ` on ${shortDate(paid.date)}` : ""}{paid.by ? `, ${paid.by}` : ""}</Pill>
                         <Btn disabled={dirty || busy} onClick={() => clear(sid)}><Check size={14} /> Cleared the bank</Btn>
                       </>}
+                  <button className="text-xs text-faint underline underline-offset-2 hover:text-ink" disabled={dirty || busy} onClick={() => undo(sid)}>Remove payment</button>
                 </div>
               ) : (
                 <div className="mt-2 space-y-2">
@@ -438,6 +448,7 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
                         <Pill tone="gold">Sent {money(fr.paid.amount)} by {fr.paid.via}{fr.paid.date ? ` on ${shortDate(fr.paid.date)}` : ""}</Pill>
                         <Btn disabled={busy} onClick={() => settle({ ...fr.paid, clearedAt: new Date().toISOString(), clearedBy: me || null })}><Check size={14} /> Cleared the bank</Btn>
                       </>}
+                  <button className="text-xs text-faint underline underline-offset-2 hover:text-ink" disabled={busy} onClick={async () => { if (confirm("Take the broker payment off the truck?")) { await saveFreight({ paid: null }); if (stage === "paid") await persist({ status: "needs_payment" }); } }}>Remove payment</button>
                 </div>
               ) : paying ? (
                 <div className="rounded-lg bg-paper p-3 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
@@ -628,16 +639,16 @@ function Builder({ id }) {
       note: "Confirming the counts moves it to Needs payment.",
     },
     needs_payment: {
-      job: "Pay each vendor their way, then mark it cleared when it leaves our account.",
+      job: "Pay each vendor and the broker their way.",
       checks: lineup.map((sid) => {
         const pay = paymentFor(existing, sid);
         const name = vendorOf(sid)?.name || "Vendor";
         return { done: isCleared(pay), half: !!pay && !isCleared(pay), label: `${name}: ${pay ? (isCleared(pay) ? `paid by ${pay.via}` : `sent by ${pay.via}, waiting to clear`) : `${money(owedFor(existing, sid))} to pay`}` };
       }),
-      note: "Turns Paid by itself when every payment, freight included, has cleared.",
+      note: "Turns Paid by itself once every payment, freight included, is sent or marked paid.",
     },
     paid: {
-      job: "Done. Everything's paid.",
+      job: "Everything's paid or sent. Mark each one cleared when it leaves our account.",
       checks: lineup.map((sid) => {
         const pay = paymentFor(existing, sid);
         return { done: true, label: `${vendorOf(sid)?.name || "Vendor"}: ${pay ? `${money(pay.amount)} by ${pay.via}` : "paid"}` };

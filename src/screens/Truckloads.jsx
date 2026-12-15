@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone } from "lucide-react";
 import { useData, useMe } from "../store.jsx";
 import { SIZES, FINISHES, sizeOf, finishLabel, priceFor, lineBf, lineBoards, lineLbs, lineCost, skuFor, tierLabel } from "../lib/catalog";
 import { bestRoute, mapsLink, miles } from "../lib/route";
 import { money, num, shortDate, longDate, formatPhone } from "../lib/format";
-import { today, uid, nextNumber } from "../lib/db";
+import { today, uid, nextNumber, kvGet } from "../lib/db";
 import { go } from "../lib/nav";
 import { brokerList } from "../lib/brokers";
 import { sb } from "../lib/db";
@@ -278,6 +278,8 @@ function Builder({ id }) {
       </div>
 
       <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={truck} overSpots={overSpots} overWeight={overWeight} />
+
+      {existing && <CalcRecords truck={existing} />}
 
       <Section title="What goes on the truck" action={<Btn kind="soft" onClick={() => set({ picks: [...t.picks, blankPick()] })}><Plus size={14} /> Add a line</Btn>}>
         <div className="space-y-3">
@@ -1021,5 +1023,33 @@ function CreatePOs({ order, live, products, freight, bf, onClose, onCreate }) {
         <Btn kind="primary" disabled={busy} onClick={async () => { setBusy(true); try { await onCreate(); } finally { setBusy(false); } }}><Check size={15} /> Create</Btn>
       </div>
     </Modal>
+  );
+}
+
+/* The calculator records in GNWS Office tied to this truck (Ero, Dec 14):
+   linked to it directly, or to one of its POs. Read only here; they're
+   built and edited in Office's Job costing tab. */
+function CalcRecords({ truck }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    kvGet("gnws-office-jobestimates-v1").then((all) => setList(Array.isArray(all) ? all : [])).catch(() => setList([]));
+  }, [truck.id]);
+  const poIds = truck.po_ids || [];
+  const mine = (list || []).filter((e) => {
+    const l = e.links || {};
+    return (l.truckloads || []).includes(truck.id) || (l.pos || []).some((p) => poIds.includes(p));
+  });
+  if (!list || !mine.length) return null;
+  return (
+    <Section title="Calculator records">
+      <div className="space-y-1 text-sm">
+        {mine.map((e) => (
+          <a key={e.id} href="https://gnws-office.vercel.app/" target="_blank" rel="noreferrer" className="flex justify-between gap-2 hover:opacity-70">
+            <span className="font-semibold">{e.name || "Untitled"}</span>
+            <span className="text-xs text-faint">open in Office, Job costing</span>
+          </a>
+        ))}
+      </div>
+    </Section>
   );
 }

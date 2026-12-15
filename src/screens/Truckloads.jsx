@@ -127,10 +127,13 @@ function PayPanel({ t, order, dirty, persist }) {
     setBusy(true);
     try {
       const v = vendors.find((x) => x.id === marking.sid);
-      const method = v?.payMethod || "Other";
+      const method = marking.method || v?.payMethod || "Other";
       const at = new Date().toISOString();
-      // Cash is paid the moment it's handed over.
-      await record(marking.sid, { at, sentAt: at, clearedAt: method === "Cash" ? at : null, date: marking.date, by: me || null, method, via: marking.ref ? `${method} ${marking.ref}` : method, ref: marking.ref || null, amount: Number(marking.amount) || 0 });
+      // Cash is paid the moment it's handed over. "Already paid" is for a
+      // payment made some other time that has already left the account
+      // (Leo, Dec 15), so it counts as cleared right away.
+      const cleared = method === "Cash" || marking.already;
+      await record(marking.sid, { at, sentAt: at, clearedAt: cleared ? at : null, date: marking.date, by: me || null, method, via: marking.ref ? `${method} ${marking.ref}` : method, ref: marking.ref || null, amount: Number(marking.amount) || 0, ...(marking.already ? { already: true } : {}) });
       setMarking(null);
     } finally { setBusy(false); }
   };
@@ -179,17 +182,25 @@ function PayPanel({ t, order, dirty, persist }) {
                     ) : method ? (
                       <Btn kind="primary" disabled={dirty || busy} onClick={() => setMarking({ sid, amount: owed.toFixed(2), ref: "", date: today() })}>{method === "Cash" ? "Mark paid" : "Mark sent"}</Btn>
                     ) : null}
+                    <Btn disabled={dirty || busy} onClick={() => setMarking({ sid, already: true, method: method || "Check", amount: owed.toFixed(2), ref: "", date: today() })}>Already paid</Btn>
                   </div>
                   {info && <div className="text-xs text-faint">{info.how}</div>}
                   {method === "Zelle" && <div className="text-sm">Zelle to: <b>{v.payDetails || "not saved yet, add it on their vendor page"}</b></div>}
                   {method === "Mail Check" && <div className="text-sm">Mail to: <b className="whitespace-pre-wrap">{v.pv.mailing_address || v.pv.pickup_address || "no address saved"}</b></div>}
                   {["Cash", "Melio", "ACH"].includes(method) && v.payDetails && <div className="text-sm">{v.payDetails}</div>}
                   {marking?.sid === sid && (
-                    <div className="rounded-lg bg-paper p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                    <div className={`rounded-lg bg-paper p-3 grid grid-cols-2 gap-2 items-end ${marking.already ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
+                      {marking.already && (
+                        <Field label="Paid how">
+                          <select className="field" value={marking.method} onChange={(e) => setMarking({ ...marking, method: e.target.value })}>
+                            {[...new Set([...PAY_METHOD_NAMES, marking.method])].map((m) => <option key={m}>{m}</option>)}
+                          </select>
+                        </Field>
+                      )}
                       <Field label="Amount"><input type="number" step="0.01" className="field" value={marking.amount} onChange={(e) => setMarking({ ...marking, amount: e.target.value })} /></Field>
                       <Field label="Date"><input type="date" className="field" value={marking.date} onChange={(e) => setMarking({ ...marking, date: e.target.value })} /></Field>
-                      <Field label={method === "Cash" ? "Handed to" : "Confirmation #"}><input className="field" value={marking.ref} onChange={(e) => setMarking({ ...marking, ref: e.target.value })} /></Field>
-                      <div className="flex gap-2"><Btn onClick={() => setMarking(null)}>Cancel</Btn><Btn kind="primary" disabled={busy || !(Number(marking.amount) > 0)} onClick={markPaid}><Check size={14} /> {method === "Cash" ? "Paid" : "Sent"}</Btn></div>
+                      <Field label={marking.already ? (/Check/.test(marking.method) ? "Check #" : "Confirmation #") : method === "Cash" ? "Handed to" : "Confirmation #"}><input className="field" value={marking.ref} onChange={(e) => setMarking({ ...marking, ref: e.target.value })} /></Field>
+                      <div className="flex gap-2"><Btn onClick={() => setMarking(null)}>Cancel</Btn><Btn kind="primary" disabled={busy || !(Number(marking.amount) > 0)} onClick={markPaid}><Check size={14} /> {marking.already ? "Mark paid" : method === "Cash" ? "Paid" : "Sent"}</Btn></div>
                     </div>
                   )}
                 </div>
@@ -343,7 +354,7 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
     setBusy(true);
     try {
       const at = new Date().toISOString();
-      await settle({ at, sentAt: at, clearedAt: paying.method === "Cash" ? at : null, date: paying.date, by: me || null, method: paying.method, via: paying.ref ? `${paying.method} ${paying.ref}` : paying.method, ref: paying.ref || null, amount: Number(paying.amount) || 0 });
+      await settle({ at, sentAt: at, clearedAt: paying.method === "Cash" || paying.already ? at : null, ...(paying.already ? { already: true } : {}), date: paying.date, by: me || null, method: paying.method, via: paying.ref ? `${paying.method} ${paying.ref}` : paying.method, ref: paying.ref || null, amount: Number(paying.amount) || 0 });
       setPaying(null);
     } finally { setBusy(false); }
   };
@@ -433,16 +444,21 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
                   </Field>
                   <Field label="Amount"><input type="number" step="0.01" className="field" value={paying.amount} onChange={(e) => setPaying({ ...paying, amount: e.target.value })} /></Field>
                   <Field label="Date"><input type="date" className="field" value={paying.date} onChange={(e) => setPaying({ ...paying, date: e.target.value })} /></Field>
-                  <Field label="Confirmation #"><input className="field" value={paying.ref} onChange={(e) => setPaying({ ...paying, ref: e.target.value })} /></Field>
+                  <Field label={paying.already && /Check/.test(paying.method) ? "Check #" : "Confirmation #"}><input className="field" value={paying.ref} onChange={(e) => setPaying({ ...paying, ref: e.target.value })} /></Field>
                   <div className="flex gap-2">
                     <Btn onClick={() => setPaying(null)}>Cancel</Btn>
-                    {paying.method === "Check" || paying.method === "Mail Check"
+                    {paying.already
+                      ? <Btn kind="primary" disabled={busy || !(Number(paying.amount) > 0)} onClick={markSent}><Check size={14} /> Mark paid</Btn>
+                      : paying.method === "Check" || paying.method === "Mail Check"
                       ? <Btn kind="primary" onClick={() => setCheckOpen(true)}>Write check</Btn>
                       : <Btn kind="primary" disabled={busy || !(Number(paying.amount) > 0)} onClick={markSent}><Check size={14} /> {paying.method === "Cash" ? "Paid" : "Sent"}</Btn>}
                   </div>
                 </div>
               ) : (
-                <Btn kind="primary" onClick={() => setPaying({ method: fr.method || "ACH", amount: String(fr.invoiceAmount ?? cost), date: today(), ref: "" })}>Pay the broker</Btn>
+                <div className="flex flex-wrap gap-2">
+                  <Btn kind="primary" onClick={() => setPaying({ method: fr.method || "ACH", amount: String(fr.invoiceAmount ?? cost), date: today(), ref: "" })}>Pay the broker</Btn>
+                  <Btn onClick={() => setPaying({ already: true, method: fr.method || "Check", amount: String(fr.invoiceAmount ?? cost), date: today(), ref: "" })}>Already paid</Btn>
+                </div>
               )}
             </div>
           )}

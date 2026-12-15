@@ -12,14 +12,9 @@ import { DRIVER_PREFIX, newDriverToken, driverLinksFor } from "../lib/driver";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import BOL from "./BOL.jsx";
 import { hasCount, stockKeyFor, stockLabel } from "../lib/vendorPage";
+import { STATUSES, statusOf, isOut, takeOffAtPickup, latestTold, unitsText, truckVendors, owedFor, paymentFor, isCleared, PAY_METHODS, PAY_METHOD_NAMES } from "../lib/trucks";
+import { WriteCheck } from "./Checks.jsx";
 
-const STATUSES = [
-  { id: "planning", label: "Planning", tone: "plain" },
-  { id: "booked", label: "Booked", tone: "gold" },
-  { id: "picked_up", label: "Picked up", tone: "warn" },
-  { id: "delivered", label: "Delivered", tone: "moss" },
-];
-const statusOf = (id) => STATUSES.find((s) => s.id === id) || STATUSES[0];
 const VENDOR_COLORS = ["#7E2F21", "#4A5D3A", "#B8862B", "#3F5A7A", "#7A4A6E", "#A65D21"];
 
 export default function Truckloads({ id, sub }) {
@@ -99,61 +94,118 @@ function TruckList() {
   );
 }
 
-/* ---------------- Taking units off vendor counts ---------------- */
+/* ---------------- Paying the vendors ----------------
+   After the counts are confirmed, each vendor on the truck gets paid their
+   own way (their pay method on the vendor page). Checks are written and
+   printed here; Zelle, cash, Melio and ACH happen outside the app and get
+   marked paid with a reference. The payment is kept on that vendor's lines
+   and their POs from this truck are marked paid too. When the last vendor
+   is paid the truck moves to Paid. */
+function PayPanel({ t, order, dirty, persist }) {
+  const { vendors, pos, saveSupplier, markPOsPaid } = useData();
+  const [me] = useMe();
+  const [checkFor, setCheckFor] = useState(null);
+  const [marking, setMarking] = useState(null); // { sid, amount, ref, date }
+  const [busy, setBusy] = useState(false);
+  const sids = order.map((s) => s.id).filter((sid) => truckVendors(t).includes(sid));
+  const posFor = (sid) => pos.filter((p) => (t.po_ids || []).includes(p.id) && p.supplierId === sid);
 
-const round2 = (n) => Math.round(n * 100) / 100;
-const unitsText = (stock) => Object.entries(stock || {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} × ${stockLabel(k)}`).join(", ") || "none";
-const latestCount = (activities, sid) => activities.filter((a) => a.supplier_id === sid && hasCount(a)).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
-// Newest count the vendor gave us, leaving out the ones a truck made.
-const latestTold = (activities, sid) => activities.filter((a) => a.supplier_id === sid && hasCount(a) && a.kind !== "pickup").sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] || null;
-
-/* The first time a truck is saved as Picked up or Delivered, what it took
-   comes off each vendor's count, once (Leo, Dec 14: buying 8 units from
-   Fremont Fence left them still showing 8). It takes what the driver says
-   he loaded, else the plan. A vendor who sent a new count after the pickup
-   is left alone, since that count already leaves these out. Truck arrived
-   later only fixes any difference from what came off here. */
-async function takeOffAtPickup(saved, { activities, settings, logActivity, saveTruckload, me }) {
-  if (!["picked_up", "delivered"].includes(saved.status)) return saved;
-  const picks = saved.picks || [];
-  if (picks.some((p) => p.takenAt || p.arrivedAt)) return saved;
-  const lines = picks.filter((p) => p.supplierId && Number(p.units) > 0);
-  if (!lines.length) return saved;
-  const driver = driverLinksFor(settings, saved.id)[0]?.progress || {};
-  const at = new Date().toISOString();
-  const loadedOf = (p) => {
-    const got = driver.stops?.[p.supplierId]?.loaded?.[p.key];
-    return got !== undefined && got !== "" ? Number(got) || 0 : Number(p.units) || 0;
+  // Sending records the payment; it's only paid once it clears our account.
+  const record = async (sid, payment) => {
+    const picks = (t.picks || []).map((p) => (p.supplierId === sid ? { ...p, paid: payment } : p));
+    const allPaid = sids.every((x) => (x === sid ? isCleared(payment) : isCleared(paymentFor(t, x))));
+    await persist({ picks, status: allPaid ? "paid" : "needs_payment" });
+    const ids = posFor(sid).map((p) => p.id);
+    if (ids.length) await markPOsPaid(ids, payment.via);
   };
-  const pickedAt = (sid) => driver.stops?.[sid]?.doneAt || (saved.date ? `${saved.date}T23:59:59` : at);
-  // Marked first, so if a log entry fails the units can't come off twice.
-  const row = await saveTruckload({
-    ...saved,
-    picks: picks.map((p) => (lines.includes(p) ? { ...p, taken: loadedOf(p), takenAt: at } : p)),
-  });
-  for (const sid of [...new Set(lines.map((p) => p.supplierId))]) {
-    const mine = lines.filter((p) => p.supplierId === sid);
-    const last = latestCount(activities, sid);
-    const told = latestTold(activities, sid);
-    const fresh = !!told && told.at > pickedAt(sid);
-    const took = mine.map((p) => `${loadedOf(p)} × ${p.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(p))}`).join(", ");
-    let next = null;
-    if (last && !fresh) {
-      next = { ...last.stock };
-      mine.forEach((p) => {
-        const k = stockKeyFor(p);
-        if (k) next[k] = Math.max(0, round2((Number(next[k]) || 0) - loadedOf(p)));
-      });
-    }
-    await logActivity({
-      supplier_id: sid, kind: "pickup", by: me || null,
-      summary: next
-        ? `Truck ${saved.number} picked up ${took}. Count was ${unitsText(last.stock)}, now ${unitsText(next)}.`
-        : `Truck ${saved.number} picked up ${took}. ${last ? "They sent a count after the pickup, so it was left as is." : "No stock count on record, so nothing came off."}`,
-      stock: next,
-    }, { record: false });
-  }
-  return row;
+  const clear = async (sid) => {
+    setBusy(true);
+    try { await record(sid, { ...paymentFor(t, sid), clearedAt: new Date().toISOString(), clearedBy: me || null }); } finally { setBusy(false); }
+  };
+  const markPaid = async () => {
+    setBusy(true);
+    try {
+      const v = vendors.find((x) => x.id === marking.sid);
+      const method = v?.payMethod || "Other";
+      const at = new Date().toISOString();
+      // Cash is paid the moment it's handed over.
+      await record(marking.sid, { at, sentAt: at, clearedAt: method === "Cash" ? at : null, date: marking.date, by: me || null, method, via: marking.ref ? `${method} ${marking.ref}` : method, ref: marking.ref || null, amount: Number(marking.amount) || 0 });
+      setMarking(null);
+    } finally { setBusy(false); }
+  };
+
+  const total = sids.reduce((s, sid) => s + owedFor(t, sid), 0);
+  const left = sids.filter((sid) => !paymentFor(t, sid)).reduce((s, sid) => s + owedFor(t, sid), 0);
+  const waiting = sids.filter((sid) => paymentFor(t, sid) && !isCleared(paymentFor(t, sid))).reduce((s, sid) => s + (Number(paymentFor(t, sid).amount) || 0), 0);
+
+  return (
+    <Section title="Pay the vendors" action={<span className="text-sm text-faint">{left > 0 ? `${money(left)} of ${money(total)} left to pay` : waiting > 0 ? `${money(waiting)} sent, waiting to clear` : `All ${money(total)} paid`}</span>}>
+      {dirty && <div className="text-xs text-warn mb-2">Save the truck first.</div>}
+      <div className="divide-y divide-kraft">
+        {sids.map((sid) => {
+          const v = vendors.find((x) => x.id === sid);
+          const owed = owedFor(t, sid);
+          const paid = paymentFor(t, sid);
+          const method = v?.payMethod || "";
+          const info = PAY_METHODS[method];
+          const theirPOs = posFor(sid);
+          return (
+            <div key={sid} className="py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <a href={`#/vendors/${sid}`} className="font-semibold hover:underline">{v?.name || "Vendor"}</a>
+                {theirPOs.map((p) => <a key={p.id} href={`#/po/${p.id}`} className="font-mono text-xs text-redwood underline underline-offset-2">{p.number}</a>)}
+                <span className="ml-auto font-bold">{money(owed)}</span>
+              </div>
+              {paid ? (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  {isCleared(paid)
+                    ? <Pill tone="moss"><Check size={11} /> Paid {money(paid.amount)} by {paid.via}{paid.date ? ` on ${shortDate(paid.date)}` : ""}{paid.by ? `, ${paid.by}` : ""}</Pill>
+                    : <>
+                        <Pill tone="gold">Sent {money(paid.amount)} by {paid.via}{paid.date ? ` on ${shortDate(paid.date)}` : ""}{paid.by ? `, ${paid.by}` : ""}</Pill>
+                        <Btn disabled={dirty || busy} onClick={() => clear(sid)}><Check size={14} /> Cleared the bank</Btn>
+                      </>}
+                </div>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <select className="field py-1.5 w-auto" value={method} aria-label={`How we pay ${v?.name}`} onChange={(e) => saveSupplier(sid, { payMethod: e.target.value })}>
+                      <option value="">How do we pay them?</option>
+                      {[...PAY_METHOD_NAMES, ...(method && !info ? [method] : [])].map((m) => <option key={m}>{m}</option>)}
+                    </select>
+                    {method === "Check" || method === "Mail Check" ? (
+                      <Btn kind="primary" disabled={dirty || busy} onClick={() => setCheckFor(sid)}>Write check</Btn>
+                    ) : method ? (
+                      <Btn kind="primary" disabled={dirty || busy} onClick={() => setMarking({ sid, amount: owed.toFixed(2), ref: "", date: today() })}>{method === "Cash" ? "Mark paid" : "Mark sent"}</Btn>
+                    ) : null}
+                  </div>
+                  {info && <div className="text-xs text-faint">{info.how}</div>}
+                  {method === "Zelle" && <div className="text-sm">Zelle to: <b>{v.payDetails || "not saved yet, add it on their vendor page"}</b></div>}
+                  {method === "Mail Check" && <div className="text-sm">Mail to: <b className="whitespace-pre-wrap">{v.pv.mailing_address || v.pv.pickup_address || "no address saved"}</b></div>}
+                  {["Cash", "Melio", "ACH"].includes(method) && v.payDetails && <div className="text-sm">{v.payDetails}</div>}
+                  {marking?.sid === sid && (
+                    <div className="rounded-lg bg-paper p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                      <Field label="Amount"><input type="number" step="0.01" className="field" value={marking.amount} onChange={(e) => setMarking({ ...marking, amount: e.target.value })} /></Field>
+                      <Field label="Date"><input type="date" className="field" value={marking.date} onChange={(e) => setMarking({ ...marking, date: e.target.value })} /></Field>
+                      <Field label={method === "Cash" ? "Handed to" : "Confirmation #"}><input className="field" value={marking.ref} onChange={(e) => setMarking({ ...marking, ref: e.target.value })} /></Field>
+                      <div className="flex gap-2"><Btn onClick={() => setMarking(null)}>Cancel</Btn><Btn kind="primary" disabled={busy || !(Number(marking.amount) > 0)} onClick={markPaid}><Check size={14} /> {method === "Cash" ? "Paid" : "Sent"}</Btn></div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <div className="text-xs text-faint mt-2">Freight is paid to the broker separately and isn't in these amounts. QuickBooks isn't updated from here yet.</div>
+      {checkFor && (
+        <WriteCheck
+          start={{ sid: checkFor, amount: owedFor(t, checkFor), memo: [t.number, ...posFor(checkFor).map((p) => p.number)].join(", "), poIds: posFor(checkFor).map((p) => p.id) }}
+          onSaved={(row, n) => record(checkFor, { at: new Date().toISOString(), sentAt: new Date().toISOString(), clearedAt: null, date: row.date, by: me || null, method: "Check", via: `Check #${n}`, ref: String(n), amount: Number(row.amount) || 0, checkId: row.id })}
+          onClose={() => setCheckFor(null)}
+        />
+      )}
+    </Section>
+  );
 }
 
 /* ---------------- Builder ---------------- */
@@ -234,7 +286,7 @@ function Builder({ id }) {
       notes: t.notes || null, picks: t.picks.filter((p) => p.supplierId), route: t.route_locked ? { locked: true, order: order.map((s) => s.id) } : order.map((s) => s.id),
       zone_ids: zoneIds, po_ids: t.po_ids || [], broker: t.broker || brokers[0]?.name || null, ...extra,
     };
-    const wasOut = ["picked_up", "delivered"].includes(existing?.status);
+    const wasOut = isOut(existing?.status);
     let saved = await saveTruckload(row);
     // Only on the save that moves it to Picked up or Delivered, so trucks
     // closed out before this existed don't take units off again.
@@ -420,6 +472,7 @@ function Builder({ id }) {
       </div>
 
       {existing && existing.status !== "planning" && <ArrivalPanel t={existing} live={live} order={order} dirty={dirty} persist={persist} />}
+      {existing && ["delivered", "needs_payment", "paid"].includes(existing.status) && <PayPanel t={existing} order={order} dirty={dirty} persist={persist} />}
       {existing && <DriverPanel t={existing} live={live} order={order} dirty={dirty} />}
 
       <div className="rounded-xl bg-ink text-white p-5">
@@ -658,7 +711,8 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
           : p
       ));
       const after = Object.fromEntries(order.map((s) => [s.id, takeOf(s.id) ? afterFor(s.id) : null]));
-      await persist({ status: "delivered", picks });
+      // Counts confirmed, so next up is paying the vendors.
+      await persist({ status: "needs_payment", picks });
       for (const s of order) {
         const lines = live.filter((r) => r.supplierId === s.id);
         const took = lines.map((r) => `${Number(got[r.key]) || 0} × ${r.size === "DF" ? "Douglas fir" : stockLabel(stockKeyFor(r))}${oddText(r)}`).join(", ");

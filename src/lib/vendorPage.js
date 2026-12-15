@@ -158,7 +158,8 @@ export function vendorData({ supplier, pv = {}, pos = [], purchases = [], checks
 
   // The next truck with a stop here, or an ordered PO with a pickup date.
   const trucks = truckloads
-    .filter((t) => t.status !== "delivered" && t.status !== "picked_up" && t.date && t.date >= day && (t.picks || []).some((p) => p.supplierId === id && Number(p.units) > 0))
+    // Planning or booked only: once picked up it's no longer coming.
+    .filter((t) => ["planning", "booked"].includes(t.status || "planning") && t.date && t.date >= day && (t.picks || []).some((p) => p.supplierId === id && Number(p.units) > 0))
     .map((t) => ({ date: t.date, ref: t.number, units: (t.picks || []).filter((p) => p.supplierId === id).reduce((s, p) => s + (Number(p.units) || 0), 0) }));
   const poDates = myPOs.filter((p) => p.status === "ordered" && p.pickupDate && p.pickupDate >= day).map((p) => ({ date: p.pickupDate, ref: p.number, units: (p.lines || []).reduce((s, l) => s + (Number(l.copies) || 0), 0) }));
   const nextPickup = [...trucks, ...poDates].sort((a, b) => a.date.localeCompare(b.date))[0] || null;

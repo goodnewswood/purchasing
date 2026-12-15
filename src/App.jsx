@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { LayoutGrid, Users, Container, History as HistoryIcon, FileCheck2, PieChart as PieIcon, Settings as SettingsIcon, RefreshCw, Undo2, Redo2 } from "lucide-react";
+import { LayoutGrid, Columns3, Users, Container, History as HistoryIcon, FileCheck2, PieChart as PieIcon, Settings as SettingsIcon, RefreshCw, Undo2, Redo2 } from "lucide-react";
 import { useData, useMe } from "./store.jsx";
 import Home from "./screens/Home.jsx";
 import Vendors from "./screens/Vendors.jsx";
 import Truckloads from "./screens/Truckloads.jsx";
+import Board from "./screens/Board.jsx";
 import History from "./screens/History.jsx";
 import Checks from "./screens/Checks.jsx";
 import Settings from "./screens/Settings.jsx";
@@ -15,8 +16,9 @@ const Reports = lazy(() => import("./screens/Reports.jsx"));
 
 const NAV = [
   { id: "home", label: "Supply", icon: LayoutGrid },
+  { id: "board", label: "Board", icon: Columns3 },
   { id: "vendors", label: "Vendors", icon: Users },
-  { id: "truckloads", label: "Truckloads", icon: Container },
+  { id: "truckloads", label: "Truckloads", short: "Trucks", icon: Container },
   { id: "history", label: "History", icon: HistoryIcon },
   { id: "checks", label: "Checks", icon: FileCheck2 },
   { id: "reports", label: "Reports", icon: PieIcon },
@@ -96,6 +98,7 @@ export default function App() {
     home: <Home me={me} />,
     vendors: <Vendors id={id} me={me} />,
     truckloads: <Truckloads id={id} sub={sub} />,
+    board: <Board />,
     history: <History />,
     po: <PO id={id} />,
     checks: <Checks id={id} />,
@@ -142,14 +145,15 @@ export default function App() {
             {TEAM.map((t) => <option key={t}>{t}</option>)}
           </select>
         </header>
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 pb-28 md:pb-10">{screen}</main>
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-kraft grid grid-cols-7">
+        {/* The board is wide on purpose: every column side by side. */}
+        <main className={`flex-1 w-full ${section === "board" ? "min-w-0" : "max-w-6xl"} mx-auto px-4 sm:px-6 py-6 pb-28 md:pb-10`}>{screen}</main>
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-kraft grid grid-cols-8">
           {NAV.map((n) => {
             const Icon = n.icon;
             const active = section === n.id;
             return (
               <a key={n.id} href={`#/${n.id}`} className={`flex flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${active ? "text-redwood" : "text-faint"}`}>
-                <Icon size={19} /> {n.label}
+                <Icon size={19} /> {n.short || n.label}
               </a>
             );
           })}

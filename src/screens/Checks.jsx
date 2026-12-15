@@ -48,14 +48,17 @@ function CheckList() {
   );
 }
 
-function WriteCheck({ onClose }) {
+// `start` fills it in from a truck's pay step; `onSaved` lets the truck
+// record the payment before the check opens to print.
+export function WriteCheck({ onClose, start = {}, onSaved }) {
   const { vendors, pos, settings, saveCheck, saveSetting, markPOsPaid } = useData();
   const cs = settings.checks || { nextNumber: 1001 };
-  const [sid, setSid] = useState("");
-  const [payee, setPayee] = useState("");
-  const [picked, setPicked] = useState([]);
-  const [amount, setAmount] = useState("");
-  const [memo, setMemo] = useState("");
+  const startVendor = vendors.find((x) => x.id === start.sid);
+  const [sid, setSid] = useState(start.sid || "");
+  const [payee, setPayee] = useState(startVendor ? startVendor.pv.check_payee || startVendor.name : "");
+  const [picked, setPicked] = useState(() => (start.poIds || []).filter((id) => pos.some((p) => p.id === id && p.paymentStatus !== "Paid")));
+  const [amount, setAmount] = useState(start.amount ? Number(start.amount).toFixed(2) : "");
+  const [memo, setMemo] = useState(start.memo || "");
   const [date, setDate] = useState(today());
   const [number, setNumber] = useState(String(cs.nextNumber || 1001));
   const [busy, setBusy] = useState(false);
@@ -81,6 +84,7 @@ function WriteCheck({ onClose }) {
     const row = await saveCheck({ number: n, date, supplier_id: sid || null, payee, amount: Number(amount), memo, po_ids: picked, status: "printed" });
     await saveSetting("checks", { ...cs, nextNumber: n + 1 });
     await markPOsPaid(picked, `Check #${n}`);
+    if (onSaved) await onSaved(row, n);
     setBusy(false);
     onClose();
     go(`checks/${row.id}`);

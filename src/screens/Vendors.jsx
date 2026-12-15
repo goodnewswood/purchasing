@@ -9,6 +9,7 @@ import { go } from "../lib/nav";
 import { poGoods } from "../lib/po";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import VendorPagePanel from "./VendorPagePanel.jsx";
+import { isOut, PAY_METHODS, PAY_METHOD_NAMES } from "../lib/trucks";
 import { vendorWorkFor, POINTS, STOCK_KEYS, hasCount, stockKeyFor, stockLabel, stockSize, stockFinish } from "../lib/vendorPage.js";
 
 export default function Vendors({ id, me }) {
@@ -313,7 +314,7 @@ function VendorDetail({ id, me }) {
                 <Field label="Pay method">
                   <select className="field" value={v.payMethod || ""} onChange={(e) => setCore({ payMethod: e.target.value })}>
                     <option value="">Not set</option>
-                    {["Check", "Mail Check", "Cash", "Melio", "Zelle", "ACH"].map((m) => <option key={m}>{m}</option>)}
+                    {[...PAY_METHOD_NAMES, ...(v.payMethod && !PAY_METHODS[v.payMethod] ? [v.payMethod] : [])].map((m) => <option key={m}>{m}</option>)}
                   </select>
                 </Field>
                 <Field label="1099 on file">
@@ -322,6 +323,12 @@ function VendorDetail({ id, me }) {
                   </select>
                 </Field>
               </div>
+              {/* What paying them takes, by method. Details live on the shared
+                  vendor record so the truck's pay step can show them. */}
+              {PAY_METHODS[v.payMethod] && <div className="text-xs text-faint">{PAY_METHODS[v.payMethod].how}</div>}
+              {PAY_METHODS[v.payMethod]?.details && (
+                <Field label={PAY_METHODS[v.payMethod].details}><Blur value={v.payDetails} onSave={(payDetails) => setCore({ payDetails })} /></Field>
+              )}
               <Field label="Make checks payable to"><Blur value={pv.check_payee} onSave={(check_payee) => setPv({ check_payee })} placeholder={v.name} /></Field>
               <Field label="Mailing address for checks"><Blur multiline rows={2} value={pv.mailing_address} onSave={(mailing_address) => setPv({ mailing_address })} placeholder="If different from pickup" /></Field>
             </div>
@@ -523,7 +530,7 @@ function Inventory({ vendor, acts, truckloads, me }) {
   const value = lines.reduce((s, k) => s + Number(stock[k]) * unitValue(k), 0);
   // Trucks booked to pick up here that haven't taken their units yet.
   const coming = (truckloads || [])
-    .filter((t) => t.status !== "delivered" && t.status !== "picked_up")
+    .filter((t) => !isOut(t.status))
     .map((t) => ({ t, picks: (t.picks || []).filter((p) => p.supplierId === vendor.id && Number(p.units) > 0 && !p.takenAt) }))
     .filter((x) => x.picks.length);
   const how = !last ? "" : last.kind === "pickup" ? "after a truck picked up" : last.kind === "count" ? "updated by hand" : `from a ${last.kind}`;

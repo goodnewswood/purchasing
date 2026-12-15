@@ -139,7 +139,6 @@ export function stationChecks(t, { vendors = [], pos = [], settings = {} }) {
   const stops = driver[0]?.progress?.stops || {};
   const arrived = (t.picks || []).some((p) => p.arrivedAt);
   const freightOwed = Number(t.freight) > 0;
-  const invoice = { done: (fr.invoices || []).length > 0, label: (fr.invoices || []).length ? `Freight invoice attached${fr.invoiceNumber ? ` (#${fr.invoiceNumber})` : ""}` : "Freight invoice attached" };
   const brokerPaid = { done: isCleared(fr.paid), half: !!fr.paid && !isCleared(fr.paid), label: fr.paid ? (isCleared(fr.paid) ? `Broker paid by ${fr.paid.via}` : `Broker sent ${fr.paid.via}, waiting to clear`) : "Broker paid" };
   const vendorPay = sids.map((sid) => {
     const pay = paymentFor(t, sid);
@@ -161,8 +160,9 @@ export function stationChecks(t, { vendors = [], pos = [], settings = {} }) {
       { done: driver.length > 0, label: "Driver link made" },
     ];
     case "picked_up": return sids.map((sid) => ({ done: !!stops[sid]?.doneAt, label: `Loaded at ${name(sid)}${stops[sid]?.doneAt ? ` (${new Date(stops[sid].doneAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})` : ""}` }));
-    case "delivered": return [{ done: arrived, label: "Counts confirmed (Truck arrived)" }, ...(freightOwed ? [invoice] : [])];
-    case "needs_payment": return [...vendorPay, ...(freightOwed ? [invoice, brokerPaid] : [])];
+    // The freight invoice is nice to have but never holds a truck up (Leo, Dec 15).
+    case "delivered": return [{ done: arrived, label: "Counts confirmed (Truck arrived)" }];
+    case "needs_payment": return [...vendorPay, ...(freightOwed ? [brokerPaid] : [])];
     case "paid": return [...vendorPay, ...(freightOwed ? [brokerPaid] : [])];
     default: return [];
   }

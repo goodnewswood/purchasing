@@ -225,6 +225,37 @@ async function uploadInvoice(file, number) {
   return sb.storage.from("wo-photos").getPublicUrl(path).data.publicUrl;
 }
 
+/* Total owed for the whole truck, at the top of the page (Leo, Dec 15):
+   every vendor for what's on the truck (what arrived, once confirmed), plus
+   the broker (the invoice amount once it's in, the quote before), with how
+   much is paid and how much is left. */
+function TotalOwed({ t, settings, id }) {
+  const fr = id ? freightFor(settings, id) : {};
+  const sids = truckVendors(t);
+  const goods = sids.reduce((s, sid) => s + owedFor(t, sid), 0);
+  const freight = Number(fr.invoiceAmount) > 0 ? Number(fr.invoiceAmount) : Number(t.freight) || 0;
+  const goodsPaid = sids.filter((sid) => paymentFor(t, sid)).reduce((s, sid) => s + owedFor(t, sid), 0);
+  // Trucks marked Paid before the broker was tracked here count the freight as paid.
+  const freightPaid = fr.paid || t.status === "paid" ? freight : 0;
+  const total = goods + freight;
+  const left = Math.max(0, total - goodsPaid - freightPaid);
+  if (!total) return null;
+  return (
+    <div className="card px-5 py-4 flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+      <div>
+        <div className="text-[11px] font-mono uppercase tracking-wider text-faint">Total owed</div>
+        <div className="text-3xl font-bold">{money(total)}</div>
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+        <span><span className="text-faint">Vendors</span> <b>{money(goods)}</b></span>
+        <span><span className="text-faint">Freight</span> <b>{freight ? money(freight) : "not set"}</b>{Number(fr.invoiceAmount) > 0 ? <span className="text-faint"> (invoice)</span> : freight ? <span className="text-faint"> (quote)</span> : null}</span>
+        <span><span className="text-faint">Paid</span> <b>{money(goodsPaid + freightPaid)}</b></span>
+        <span className={left ? "text-redwood" : "text-moss"}><span className="opacity-80">Left to pay</span> <b>{money(left)}</b></span>
+      </div>
+    </div>
+  );
+}
+
 function FreightPanel({ t, existing, set, stage, dirty, persist }) {
   const { settings, saveSetting } = useData();
   const [me] = useMe();
@@ -770,6 +801,8 @@ function Builder({ id }) {
         </Field>
         <Field label="Zones"><div className="field bg-paper text-sm truncate">{zoneIds.map((z) => zones.find((x) => x.id === z)?.name).join(" + ") || "Set by vendors"}</div></Field>
       </div>
+
+      <TotalOwed t={t} settings={settings} id={existing?.id} />
 
       {existing && <StationRoad stage={stage} />}
       {existing && <StationCard station={station} stage={stage} nextStatus={nextStatus} onNext={tryNext} busy={saving} />}

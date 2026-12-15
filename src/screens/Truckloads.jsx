@@ -157,6 +157,7 @@ function PayPanel({ t, order, dirty, persist }) {
                 {theirPOs.map((p) => <a key={p.id} href={`#/po/${p.id}`} className="font-mono text-xs text-redwood underline underline-offset-2">{p.number}</a>)}
                 <span className="ml-auto font-bold">{money(owed)}</span>
               </div>
+              <VendorInvoice t={t} sid={sid} owed={owed} />
               {paid ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   {isCleared(paid)
@@ -209,17 +210,60 @@ function PayPanel({ t, order, dirty, persist }) {
   );
 }
 
+/* A vendor's invoice for this truck (Leo, Dec 15): their invoice number,
+   amount and a photo or PDF of it, next to paying them. Kept per truck in
+   one pur_settings row, "vinv:<truck id>", keyed by vendor. */
+const VINV_PREFIX = "vinv:";
+function VendorInvoice({ t, sid, owed }) {
+  const { settings, saveSetting } = useData();
+  const [me] = useMe();
+  const [uploading, setUploading] = useState(false);
+  const all = settings?.[VINV_PREFIX + t.id] || {};
+  const inv = all[sid] || {};
+  const save = (patch) => saveSetting(VINV_PREFIX + t.id, { ...all, [sid]: { ...inv, ...patch } });
+  const attach = async (files) => {
+    setUploading(true);
+    try {
+      const added = [];
+      for (const f of files) added.push({ url: await uploadInvoice(f, t.number, "vendor-invoices"), name: f.name, at: new Date().toISOString(), by: me || null });
+      await save({ files: [...(inv.files || []), ...added] });
+    } catch (e) {
+      alert(`That file didn't upload: ${e?.message || e}. A photo of the invoice works too.`);
+    } finally { setUploading(false); }
+  };
+  const amt = Number(inv.amount);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-faint">Invoice</span>
+      <input key={`n${inv.number || ""}`} className="field py-1 w-28" placeholder="#" aria-label="Their invoice number" defaultValue={inv.number || ""} onBlur={(e) => e.target.value.trim() !== (inv.number || "") && save({ number: e.target.value.trim() })} />
+      <input key={`a${inv.amount ?? ""}`} type="number" step="0.01" className="field py-1 w-28" placeholder="Amount" aria-label="Invoice amount" defaultValue={inv.amount ?? ""} onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== (inv.amount ?? null)) save({ amount: v }); }} />
+      <label className={`inline-flex items-center gap-1 cursor-pointer text-redwood underline underline-offset-2 ${uploading ? "opacity-50" : ""}`}>
+        <Plus size={13} /> {uploading ? "Uploading…" : "Attach"}
+        <input type="file" accept="image/*,application/pdf" multiple className="hidden" disabled={uploading} onChange={(e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) attach(f); }} />
+      </label>
+      {(inv.files || []).map((f, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5 rounded-md bg-paper px-2 py-1 text-xs">
+          <a href={f.url} target="_blank" rel="noreferrer" className="underline">{f.name || `Invoice ${i + 1}`}</a>
+          <button aria-label="Remove" className="text-faint hover:text-ink" onClick={() => { if (confirm("Remove this file from the truck?")) save({ files: inv.files.filter((_, j) => j !== i) }); }}><Trash2 size={12} /></button>
+        </span>
+      ))}
+      {inv.qbBill && <Pill tone="moss">In QuickBooks</Pill>}
+      {amt > 0 && Math.abs(amt - owed) >= 1 && <span className="text-xs text-warn">The invoice says {money(amt)}, the truck says {money(owed)}.</span>}
+    </div>
+  );
+}
+
 /* ---------------- Freight ----------------
    Who's hauling it and what it costs, picked while the load is being
    built; then the broker's invoice once it's delivered, and paying the
    broker (Leo, Dec 15). Broker and cost save with the truck. The invoice,
    its files and the payment save right away in the truck's freight row. */
-async function uploadInvoice(file, number) {
+async function uploadInvoice(file, number, folder = "freight-invoices") {
   let body = file, type = file.type || "application/octet-stream";
   let ext = (file.name.split(".").pop() || "bin").toLowerCase();
   // Phone photos are shrunk like the driver's; PDFs go up as they are.
   if (type.startsWith("image/")) { body = await (await fetch(await shrink(file))).blob(); type = "image/jpeg"; ext = "jpg"; }
-  const path = `freight-invoices/${number}/${crypto.randomUUID()}.${ext}`;
+  const path = `${folder}/${number}/${crypto.randomUUID()}.${ext}`;
   const { error } = await sb.storage.from("wo-photos").upload(path, body, { contentType: type, cacheControl: "31536000" });
   if (error) throw error;
   return sb.storage.from("wo-photos").getPublicUrl(path).data.publicUrl;

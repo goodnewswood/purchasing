@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone } from "lucide-react";
+import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone, Truck, ArrowRight } from "lucide-react";
 import { useData, useMe } from "../store.jsx";
 import { SIZES, FINISHES, sizeOf, finishLabel, priceFor, lineBf, lineBoards, lineLbs, lineCost, skuFor, tierLabel } from "../lib/catalog";
 import { bestRoute, mapsLink, miles } from "../lib/route";
@@ -232,6 +232,8 @@ function Builder({ id }) {
   const [emailOpen, setEmailOpen] = useState(false);
   const [poOpen, setPoOpen] = useState(false);
   const [flash, setFlash] = useState("");
+  // The load builder, open or folded. Unset follows the station.
+  const [loadOpen, setLoadOpen] = useState(null);
 
   if (id && !existing) return <div className="text-faint">Truckload not found. <a className="underline" href="#/truckloads">Back</a></div>;
 
@@ -305,30 +307,77 @@ function Builder({ id }) {
   const pinOff = (p) => p?.lat != null && (Number(p.lat) < 30 || Number(p.lat) > 50 || Number(p.lng) < -125 || Number(p.lng) > -110);
   const oddPins = [...stops.filter(pinOff).map((s) => s.name), ...(pinOff(shop) ? ["the shop (in Settings)"] : [])];
 
-  return (
+  /* Stations (Leo, Dec 15): the truck drives left to right through the
+     same columns as the board, and each stop has its own job. The page
+     leads with that job and its tools; the load builder folds away once
+     the truck has left the vendors. */
+  const stage = existing?.status || "planning";
+  const showLoad = loadOpen ?? ["planning", "booked"].includes(stage);
+  const stageIdx = STATUSES.findIndex((x) => x.id === stage);
+  const nextStatus = STATUSES[stageIdx + 1]?.id;
+  const advance = async () => { await persist({ status: nextStatus }); };
+  const driverLinks = existing ? driverLinksFor(settings, existing.id) : [];
+  const driverStops = driverLinks[0]?.progress?.stops || {};
+  const arrived = (existing?.picks || []).some((p) => p.arrivedAt);
+  const payVendors = existing ? truckVendors(existing) : [];
+  const lineup = order.map((x) => x.id).filter((sid) => payVendors.includes(sid));
+  const when = (iso) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const station = {
+    planning: {
+      job: "Build the load, route it and book a truck.",
+      checks: [
+        { done: live.length > 0, label: "Vendors and units on the truck" },
+        { done: live.length > 0 && live.every((r) => Number(r.price) > 0), label: "A price on every line" },
+        { done: !!t.date, label: "Pickup date set" },
+        { done: !overSpots && !overWeight && live.length > 0, label: "Fits the truck (spots and weight)" },
+        { done: stops.length > 0 && missingInfo.length === 0, label: "Every stop on the map" },
+      ],
+      go: { label: "Email a broker", onClick: () => setEmailOpen(true), disabled: live.length === 0 },
+    },
+    booked: {
+      job: "Lock in the freight, send the POs and get the driver his link.",
+      checks: [
+        { done: !!t.broker, label: `Broker${t.broker ? `: ${t.broker}` : ""}` },
+        { done: Number(t.freight) > 0, label: "Freight cost entered" },
+        { done: hasPO.size > 0 && needPO.length === 0, label: "POs made for every vendor" },
+        { done: driverLinks.length > 0, label: "Driver link made" },
+      ],
+      go: needPO.length ? { label: hasPO.size ? `Create ${needPO.length} more PO${needPO.length === 1 ? "" : "s"}` : "Create POs", onClick: () => setPoOpen(true), disabled: needLines.some((r) => !(Number(r.price) > 0)) } : null,
+    },
+    picked_up: {
+      job: "On the road. Follow the driver's stops.",
+      checks: order.map((x) => ({ done: !!driverStops[x.id]?.doneAt, label: `Loaded at ${x.name}${driverStops[x.id]?.doneAt ? ` (${when(driverStops[x.id].doneAt)})` : ""}` })),
+      note: driverLinks.length ? null : "No driver link, so stops can't be followed here.",
+    },
+    delivered: {
+      job: "It's here. Count what came off and confirm it.",
+      checks: [{ done: arrived, label: "Counts confirmed (Truck arrived, below)" }],
+      note: "Confirming moves it to Needs payment.",
+    },
+    needs_payment: {
+      job: "Pay each vendor their way, then mark it cleared when it leaves our account.",
+      checks: lineup.map((sid) => {
+        const pay = paymentFor(existing, sid);
+        const name = vendorOf(sid)?.name || "Vendor";
+        return { done: isCleared(pay), half: !!pay && !isCleared(pay), label: `${name}: ${pay ? (isCleared(pay) ? `paid by ${pay.via}` : `sent by ${pay.via}, waiting to clear`) : `${money(owedFor(existing, sid))} to pay`}` };
+      }),
+      note: "Turns Paid by itself when every payment has cleared.",
+    },
+    paid: {
+      job: "Done. Everything's paid.",
+      checks: lineup.map((sid) => {
+        const pay = paymentFor(existing, sid);
+        return { done: true, label: `${vendorOf(sid)?.name || "Vendor"}: ${pay ? `${money(pay.amount)} by ${pay.via}` : "paid"}` };
+      }),
+    },
+  }[stage] || { job: "", checks: [] };
+
+  // A paid truck that was never confirmed has nothing left to confirm.
+  const arrivalPanel = existing && stage !== "planning" && !(stage === "paid" && !arrived) ? <ArrivalPanel t={existing} live={live} order={order} dirty={dirty} persist={persist} /> : null;
+  const payPanel = existing && ["delivered", "needs_payment", "paid"].includes(stage) ? <PayPanel t={existing} order={order} dirty={dirty} persist={persist} /> : null;
+  const driverPanel = existing ? <DriverPanel t={existing} live={live} order={order} dirty={dirty} /> : null;
+  const loadBody = (
     <div className="space-y-5">
-      <a href="#/truckloads" className="inline-flex items-center gap-1 text-sm text-faint hover:text-ink"><ChevronLeft size={15} /> All truckloads</a>
-
-      <PageHeader title={<span className="flex items-center gap-3">Truckload <span className="font-mono text-lg text-faint">{t.number}</span></span>} sub={t.date ? longDate(t.date) : "No pickup date yet"}>
-        {existing && <Btn onClick={() => go(`truckloads/${existing.id}/bol`)} disabled={dirty} title={dirty ? "Save first" : "Print bill of lading"}><Printer size={14} /> BOL</Btn>}
-        {existing && <Btn onClick={() => go(`truckloads/${existing.id}/driver`)} disabled={dirty} title={dirty ? "Save first" : "See the driver's phone page"}><Smartphone size={14} /> Driver view</Btn>}
-        {existing && <Btn onClick={() => { if (confirm("Delete this truckload? POs already created stay.")) { deleteTruckload(existing.id); go("truckloads"); } }}><Trash2 size={14} /></Btn>}
-        <Btn kind={dirty ? "primary" : "ghost"} onClick={() => persist()} disabled={saving || live.length === 0}><Save size={14} /> {dirty ? "Save" : "Saved"}</Btn>
-      </PageHeader>
-
-      {flash && <div className="rounded-lg bg-moss-light text-moss px-4 py-3 text-sm font-semibold">{flash}</div>}
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Field label="Pickup date"><input type="date" className="field" value={t.date || ""} onChange={(e) => set({ date: e.target.value })} /></Field>
-        <Field label="Status">
-          <select className="field" value={t.status} onChange={(e) => set({ status: e.target.value })}>
-            {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-          </select>
-        </Field>
-        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="From the broker" /></Field>
-        <Field label="Zones"><div className="field bg-paper text-sm truncate">{zoneIds.map((z) => zones.find((x) => x.id === z)?.name).join(" + ") || "Set by vendors"}</div></Field>
-      </div>
-
       <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={truck} overSpots={overSpots} overWeight={overWeight} />
 
       {existing && <CalcRecords truck={existing} />}
@@ -471,10 +520,6 @@ function Builder({ id }) {
         </Section>
       </div>
 
-      {existing && existing.status !== "planning" && <ArrivalPanel t={existing} live={live} order={order} dirty={dirty} persist={persist} />}
-      {existing && ["delivered", "needs_payment", "paid"].includes(existing.status) && <PayPanel t={existing} order={order} dirty={dirty} persist={persist} />}
-      {existing && <DriverPanel t={existing} live={live} order={order} dirty={dirty} />}
-
       <div className="rounded-xl bg-ink text-white p-5">
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
           <Num label="Board feet" value={num(bf)} />
@@ -495,6 +540,57 @@ function Builder({ id }) {
           <FileText size={15} /> {needPO.length === 0 && hasPO.size ? `${hasPO.size} PO${hasPO.size === 1 ? "" : "s"} created` : hasPO.size ? `Create ${needPO.length} more PO${needPO.length === 1 ? "" : "s"}` : "Create POs"}
         </Btn>
       </div>
+
+    </div>
+  );
+  const loadFold = (
+    <div className="space-y-5">
+      {existing && !["planning", "booked"].includes(stage) && (
+        <button onClick={() => setLoadOpen(!showLoad)} className="w-full card px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-paper/60">
+          <span className="font-bold text-[15px]">The load</span>
+          <span className="text-sm text-faint">{units} units · {stops.length} vendor{stops.length === 1 ? "" : "s"} · {num(Math.round(lbs))} lbs · {money(goods)} {showLoad ? "▲" : "▼"}</span>
+        </button>
+      )}
+      {showLoad && loadBody}
+    </div>
+  );
+  // What comes first at each station.
+  const sections = {
+    planning: [loadFold],
+    booked: [loadFold, driverPanel],
+    picked_up: [driverPanel, arrivalPanel, loadFold],
+    delivered: [arrivalPanel, driverPanel, loadFold],
+    needs_payment: [payPanel, arrivalPanel, loadFold, driverPanel],
+    paid: [payPanel, arrivalPanel, loadFold, driverPanel],
+  }[stage] || [loadFold, arrivalPanel, payPanel, driverPanel];
+
+  return (
+    <div className="space-y-5">
+      <a href="#/truckloads" className="inline-flex items-center gap-1 text-sm text-faint hover:text-ink"><ChevronLeft size={15} /> All truckloads</a>
+
+      <PageHeader title={<span className="flex items-center gap-3">Truckload <span className="font-mono text-lg text-faint">{t.number}</span></span>} sub={t.date ? longDate(t.date) : "No pickup date yet"}>
+        {existing && <Btn onClick={() => go(`truckloads/${existing.id}/bol`)} disabled={dirty} title={dirty ? "Save first" : "Print bill of lading"}><Printer size={14} /> BOL</Btn>}
+        {existing && <Btn onClick={() => go(`truckloads/${existing.id}/driver`)} disabled={dirty} title={dirty ? "Save first" : "See the driver's phone page"}><Smartphone size={14} /> Driver view</Btn>}
+        {existing && <Btn onClick={() => { if (confirm("Delete this truckload? POs already created stay.")) { deleteTruckload(existing.id); go("truckloads"); } }}><Trash2 size={14} /></Btn>}
+        <Btn kind={dirty ? "primary" : "ghost"} onClick={() => persist()} disabled={saving || live.length === 0}><Save size={14} /> {dirty ? "Save" : "Saved"}</Btn>
+      </PageHeader>
+
+      {flash && <div className="rounded-lg bg-moss-light text-moss px-4 py-3 text-sm font-semibold">{flash}</div>}
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <Field label="Pickup date"><input type="date" className="field" value={t.date || ""} onChange={(e) => set({ date: e.target.value })} /></Field>
+        <Field label="Status">
+          <select className="field" value={t.status} onChange={(e) => set({ status: e.target.value })}>
+            {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </Field>
+        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="From the broker" /></Field>
+        <Field label="Zones"><div className="field bg-paper text-sm truncate">{zoneIds.map((z) => zones.find((x) => x.id === z)?.name).join(" + ") || "Set by vendors"}</div></Field>
+      </div>
+
+      {existing && <StationRoad stage={stage} />}
+      {existing && <StationCard station={station} stage={stage} nextStatus={nextStatus} onNext={advance} busy={saving} />}
+      {sections.map((el, i) => el && <div key={i}>{el}</div>)}
 
       {emailOpen && <BrokerEmail t={t} order={order} live={live} shop={shop} brokers={brokers} current={t.broker} lbs={lbs} units={units} onClose={() => setEmailOpen(false)}
         // Only quote miles when every stop and the shop are on the map, or the number comes up short.
@@ -531,6 +627,57 @@ function Builder({ id }) {
           setPoOpen(false);
           setFlash(`Created ${made.map((p) => p.number).join(", ")}. They show in Office and Ops as ordered.`);
         }} />}
+    </div>
+  );
+}
+
+/* The road across the top: one stop per status, the truck parked at the
+   one it's at, checked off behind it. */
+function StationRoad({ stage }) {
+  const at = Math.max(0, STATUSES.findIndex((x) => x.id === stage));
+  return (
+    <div className="card px-3 sm:px-5 pt-4 pb-3">
+      <div className="relative flex justify-between">
+        <div className="absolute left-7 right-7 sm:left-10 sm:right-10 top-[14px] h-1 rounded bg-kraft" />
+        {STATUSES.map((x, i) => (
+          <div key={x.id} className="relative flex flex-col items-center w-14 sm:w-20">
+            <div className={`w-8 h-8 rounded-full flex items-center justify-center border-2 ${i < at ? "bg-moss border-moss text-white" : i === at ? "bg-ink border-ink text-white" : "bg-white border-kraft-dark text-faint"}`}>
+              {i < at ? <Check size={15} /> : i === at ? <Truck size={15} /> : <span className="text-xs font-bold">{i + 1}</span>}
+            </div>
+            <div className={`mt-1 text-[10px] sm:text-xs text-center leading-tight ${i === at ? "font-bold" : "text-faint"}`}>{x.label}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// What this station needs, ticked off as it happens, and the way on.
+function StationCard({ station, stage, nextStatus, onNext, busy }) {
+  const next = STATUSES.find((x) => x.id === nextStatus);
+  // Past Delivered the truck moves on by itself (confirming, then paying).
+  const showNext = next && ["planning", "booked", "picked_up"].includes(stage);
+  return (
+    <div className="rounded-xl bg-ink text-white p-5">
+      <div className="text-[11px] font-mono text-kraft-dark uppercase tracking-wider">{statusOf(stage).label}</div>
+      <div className="text-lg font-bold mt-0.5">{station.job}</div>
+      {station.checks.length > 0 && (
+        <div className="mt-3 space-y-1.5">
+          {station.checks.map((c, i) => (
+            <div key={i} className="flex items-center gap-2 text-sm">
+              <span className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center ${c.done ? "bg-moss" : c.half ? "bg-[#B8862B]" : "border border-white/30"}`}>{(c.done || c.half) && <Check size={12} />}</span>
+              <span className={c.done ? "text-kraft-dark" : ""}>{c.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {station.note && <div className="text-xs text-kraft-dark mt-3">{station.note}</div>}
+      {(station.go || showNext) && (
+        <div className="flex flex-wrap gap-2 mt-4">
+          {station.go && <Btn kind="primary" onClick={station.go.onClick} disabled={station.go.disabled}>{station.go.label}</Btn>}
+          {showNext && <Btn onClick={onNext} disabled={busy}>Move to {next.label} <ArrowRight size={14} /></Btn>}
+        </div>
+      )}
     </div>
   );
 }
@@ -758,7 +905,7 @@ function ArrivalPanel({ t, live, order, dirty, persist }) {
     <Section title={<span className="flex items-center gap-2"><Check size={16} /> Arrival</span>}>
       <div className="flex flex-wrap items-center gap-3">
         <Btn kind="primary" onClick={start} disabled={dirty} title={dirty ? "Save the truck first" : ""}><Check size={14} /> Truck arrived</Btn>
-        <span className="text-xs text-faint">Confirm what came off the truck. Those units come off each vendor's stock count, and the truck is marked Delivered.</span>
+        <span className="text-xs text-faint">Confirm what came off the truck. Any difference from what came off at pickup is fixed on the vendors' counts, and the truck moves to Needs payment.</span>
       </div>
       {open && (
         <Modal title={`Truck ${t.number} arrived`} onClose={() => !saving && setOpen(false)} wide>

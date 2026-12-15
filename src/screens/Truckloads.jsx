@@ -12,7 +12,9 @@ import { DRIVER_PREFIX, newDriverToken, driverLinksFor } from "../lib/driver";
 import { PageHeader, Section, Field, Btn, Pill, TierBadge, Empty, Modal } from "../ui.jsx";
 import BOL from "./BOL.jsx";
 import { hasCount, stockKeyFor, stockLabel } from "../lib/vendorPage";
-import { STATUSES, statusOf, isOut, takeOffAtPickup, latestTold, unitsText, truckVendors, owedFor, paymentFor, isCleared, PAY_METHODS, PAY_METHOD_NAMES } from "../lib/trucks";
+import { STATUSES, statusOf, isOut, takeOffAtPickup, latestTold, unitsText, truckVendors, owedFor, paymentFor, isCleared, PAY_METHODS, PAY_METHOD_NAMES, stationChecks, freightFor, FREIGHT_PREFIX, allPaid } from "../lib/trucks";
+import { brokerFor } from "../lib/brokers";
+import { shrink } from "../lib/photos";
 import { WriteCheck } from "./Checks.jsx";
 
 const VENDOR_COLORS = ["#7E2F21", "#4A5D3A", "#B8862B", "#3F5A7A", "#7A4A6E", "#A65D21"];
@@ -102,7 +104,7 @@ function TruckList() {
    and their POs from this truck are marked paid too. When the last vendor
    is paid the truck moves to Paid. */
 function PayPanel({ t, order, dirty, persist }) {
-  const { vendors, pos, saveSupplier, markPOsPaid } = useData();
+  const { vendors, pos, settings, saveSupplier, markPOsPaid } = useData();
   const [me] = useMe();
   const [checkFor, setCheckFor] = useState(null);
   const [marking, setMarking] = useState(null); // { sid, amount, ref, date }
@@ -113,8 +115,7 @@ function PayPanel({ t, order, dirty, persist }) {
   // Sending records the payment; it's only paid once it clears our account.
   const record = async (sid, payment) => {
     const picks = (t.picks || []).map((p) => (p.supplierId === sid ? { ...p, paid: payment } : p));
-    const allPaid = sids.every((x) => (x === sid ? isCleared(payment) : isCleared(paymentFor(t, x))));
-    await persist({ picks, status: allPaid ? "paid" : "needs_payment" });
+    await persist({ picks, status: allPaid({ ...t, picks }, settings) ? "paid" : "needs_payment" });
     const ids = posFor(sid).map((p) => p.id);
     if (ids.length) await markPOsPaid(ids, payment.via);
   };
@@ -196,12 +197,187 @@ function PayPanel({ t, order, dirty, persist }) {
           );
         })}
       </div>
-      <div className="text-xs text-faint mt-2">Freight is paid to the broker separately and isn't in these amounts. QuickBooks isn't updated from here yet.</div>
+      <div className="text-xs text-faint mt-2">Freight is paid to the broker in Freight, below. QuickBooks isn't updated from here yet.</div>
       {checkFor && (
         <WriteCheck
           start={{ sid: checkFor, amount: owedFor(t, checkFor), memo: [t.number, ...posFor(checkFor).map((p) => p.number)].join(", "), poIds: posFor(checkFor).map((p) => p.id) }}
           onSaved={(row, n) => record(checkFor, { at: new Date().toISOString(), sentAt: new Date().toISOString(), clearedAt: null, date: row.date, by: me || null, method: "Check", via: `Check #${n}`, ref: String(n), amount: Number(row.amount) || 0, checkId: row.id })}
           onClose={() => setCheckFor(null)}
+        />
+      )}
+    </Section>
+  );
+}
+
+/* ---------------- Freight ----------------
+   Who's hauling it and what it costs, picked while the load is being
+   built; then the broker's invoice once it's delivered, and paying the
+   broker (Leo, Dec 15). Broker and cost save with the truck. The invoice,
+   its files and the payment save right away in the truck's freight row. */
+async function uploadInvoice(file, number) {
+  let body = file, type = file.type || "application/octet-stream";
+  let ext = (file.name.split(".").pop() || "bin").toLowerCase();
+  // Phone photos are shrunk like the driver's; PDFs go up as they are.
+  if (type.startsWith("image/")) { body = await (await fetch(await shrink(file))).blob(); type = "image/jpeg"; ext = "jpg"; }
+  const path = `freight-invoices/${number}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from("wo-photos").upload(path, body, { contentType: type, cacheControl: "31536000" });
+  if (error) throw error;
+  return sb.storage.from("wo-photos").getPublicUrl(path).data.publicUrl;
+}
+
+function FreightPanel({ t, existing, set, stage, dirty, persist }) {
+  const { settings, saveSetting } = useData();
+  const [me] = useMe();
+  const brokers = brokerList(settings);
+  const fr = existing ? freightFor(settings, existing.id) : {};
+  const [adding, setAdding] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [paying, setPaying] = useState(null); // { method, ref, date, amount }
+  const [checkOpen, setCheckOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const current = (t.broker || "").trim();
+  const known = brokers.find((b) => (b.name || "").trim() === current);
+  const b = known || (current ? brokerFor(settings, current) : null);
+  const cost = Number(t.freight) || 0;
+  const afterDelivery = ["delivered", "needs_payment", "paid"].includes(stage);
+
+  const saveFreight = (patch) => saveSetting(FREIGHT_PREFIX + existing.id, { ...fr, ...patch });
+  const addBroker = async () => {
+    const nb = { name: adding.name.trim(), company: adding.company.trim(), phone: adding.phone.trim(), email: adding.email.trim() };
+    await saveSetting("brokers", [...brokers, nb]);
+    set({ broker: nb.name });
+    setAdding(null);
+  };
+  const attach = async (files) => {
+    setUploading(true);
+    try {
+      const added = [];
+      for (const f of files) added.push({ url: await uploadInvoice(f, existing.number), name: f.name, at: new Date().toISOString(), by: me || null });
+      await saveFreight({ invoices: [...(fr.invoices || []), ...added] });
+    } catch (e) {
+      alert(`That file didn't upload: ${e?.message || e}. A photo of the invoice works too.`);
+    } finally { setUploading(false); }
+  };
+  // Paid when every vendor and the broker have cleared.
+  const settle = async (paid) => {
+    await saveFreight({ paid });
+    const nextSettings = { ...settings, [FREIGHT_PREFIX + existing.id]: { ...fr, paid } };
+    if (stage === "needs_payment" && allPaid(existing, nextSettings)) await persist({ status: "paid" });
+  };
+  const markSent = async () => {
+    setBusy(true);
+    try {
+      const at = new Date().toISOString();
+      await settle({ at, sentAt: at, clearedAt: paying.method === "Cash" ? at : null, date: paying.date, by: me || null, method: paying.method, via: paying.ref ? `${paying.method} ${paying.ref}` : paying.method, ref: paying.ref || null, amount: Number(paying.amount) || 0 });
+      setPaying(null);
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Section title="Freight" action={cost ? <span className="text-sm font-semibold">{money(cost)}</span> : null}>
+      <div className="grid sm:grid-cols-3 gap-3">
+        <Field label="Broker">
+          <select className="field" value={known ? known.name : current ? "__typed" : ""} onChange={(e) => {
+            if (e.target.value === "__add") setAdding({ name: "", company: "", phone: "", email: "" });
+            else if (e.target.value !== "__typed") set({ broker: e.target.value || null });
+          }}>
+            <option value="">Pick a broker</option>
+            {brokers.map((x) => <option key={x.name} value={x.name}>{x.name}{x.company ? ` · ${x.company}` : ""}</option>)}
+            {current && !known && <option value="__typed">{current} (not in the broker list)</option>}
+            <option value="__add">+ Add a broker…</option>
+          </select>
+        </Field>
+        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="What the broker quoted" /></Field>
+        <div className="text-sm self-end pb-2 min-w-0">
+          {b?.company && <div className="font-semibold truncate">{b.company}</div>}
+          {b?.phone && <a className="block underline truncate" href={`tel:${b.phone}`}>{formatPhone(b.phone)}</a>}
+          {b?.email && <a className="block underline truncate" href={`mailto:${b.email}`}>{b.email}</a>}
+          {current && !known && <button className="text-xs underline text-faint" onClick={() => setAdding({ name: current, company: "", phone: "", email: "" })}>Save {current} to the broker list</button>}
+        </div>
+      </div>
+      {dirty && (t.broker !== existing?.broker || String(t.freight ?? "") !== String(existing?.freight ?? "")) && <div className="text-xs text-warn mt-2">Press Save at the top to keep the broker and cost.</div>}
+
+      {adding && (
+        <div className="rounded-lg bg-paper p-3 mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+          <Field label="Name"><input className="field" value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} /></Field>
+          <Field label="Company"><input className="field" value={adding.company} onChange={(e) => setAdding({ ...adding, company: e.target.value })} /></Field>
+          <Field label="Phone"><input className="field" value={adding.phone} onChange={(e) => setAdding({ ...adding, phone: e.target.value })} /></Field>
+          <Field label="Email"><input className="field" value={adding.email} onChange={(e) => setAdding({ ...adding, email: e.target.value })} /></Field>
+          <div className="col-span-2 sm:col-span-4 flex justify-end gap-2">
+            <Btn onClick={() => setAdding(null)}>Cancel</Btn>
+            <Btn kind="primary" disabled={!adding.name.trim()} onClick={addBroker}><Check size={14} /> Add broker</Btn>
+          </div>
+        </div>
+      )}
+
+      {existing && afterDelivery && (
+        <div className="mt-4 pt-4 border-t border-kraft space-y-3">
+          <div className="font-semibold text-sm">Broker's invoice</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <Field label="Invoice #"><input className="field" defaultValue={fr.invoiceNumber || ""} onBlur={(e) => e.target.value !== (fr.invoiceNumber || "") && saveFreight({ invoiceNumber: e.target.value.trim() })} /></Field>
+            <Field label="Invoice amount ($)"><input type="number" step="0.01" className="field" defaultValue={fr.invoiceAmount ?? ""} placeholder={cost ? String(cost) : ""} onBlur={(e) => String(e.target.value) !== String(fr.invoiceAmount ?? "") && saveFreight({ invoiceAmount: e.target.value === "" ? null : Number(e.target.value) })} /></Field>
+            <label className="self-end">
+              <span className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-semibold cursor-pointer bg-white border-kraft-dark hover:bg-paper ${uploading ? "opacity-50" : ""}`}>
+                <Plus size={14} /> {uploading ? "Uploading…" : "Attach invoice"}
+              </span>
+              <input type="file" accept="image/*,application/pdf" multiple className="hidden" disabled={uploading} onChange={(e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) attach(f); }} />
+            </label>
+          </div>
+          {fr.invoiceAmount != null && cost > 0 && Math.abs(Number(fr.invoiceAmount) - cost) >= 1 && (
+            <div className="text-xs text-warn">The invoice says {money(fr.invoiceAmount)}, the quote was {money(cost)}.</div>
+          )}
+          {(fr.invoices || []).length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {fr.invoices.map((f, i) => (
+                <span key={i} className="inline-flex items-center gap-1.5 rounded-md bg-paper px-2 py-1 text-xs">
+                  <a href={f.url} target="_blank" rel="noreferrer" className="underline">{f.name || `Invoice ${i + 1}`}</a>
+                  <button aria-label="Remove" className="text-faint hover:text-ink" onClick={() => { if (confirm("Remove this file from the truck?")) saveFreight({ invoices: fr.invoices.filter((_, j) => j !== i) }); }}><Trash2 size={12} /></button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {cost > 0 && (
+            <div className="pt-1">
+              <div className="font-semibold text-sm mb-1.5">Paying the broker</div>
+              {fr.paid ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {isCleared(fr.paid)
+                    ? <Pill tone="moss"><Check size={11} /> Paid {money(fr.paid.amount)} by {fr.paid.via}{fr.paid.date ? ` on ${shortDate(fr.paid.date)}` : ""}</Pill>
+                    : <>
+                        <Pill tone="gold">Sent {money(fr.paid.amount)} by {fr.paid.via}{fr.paid.date ? ` on ${shortDate(fr.paid.date)}` : ""}</Pill>
+                        <Btn disabled={busy} onClick={() => settle({ ...fr.paid, clearedAt: new Date().toISOString(), clearedBy: me || null })}><Check size={14} /> Cleared the bank</Btn>
+                      </>}
+                </div>
+              ) : paying ? (
+                <div className="rounded-lg bg-paper p-3 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                  <Field label="How">
+                    <select className="field" value={paying.method} onChange={(e) => setPaying({ ...paying, method: e.target.value })}>
+                      {PAY_METHOD_NAMES.map((m) => <option key={m}>{m}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Amount"><input type="number" step="0.01" className="field" value={paying.amount} onChange={(e) => setPaying({ ...paying, amount: e.target.value })} /></Field>
+                  <Field label="Date"><input type="date" className="field" value={paying.date} onChange={(e) => setPaying({ ...paying, date: e.target.value })} /></Field>
+                  <Field label="Confirmation #"><input className="field" value={paying.ref} onChange={(e) => setPaying({ ...paying, ref: e.target.value })} /></Field>
+                  <div className="flex gap-2">
+                    <Btn onClick={() => setPaying(null)}>Cancel</Btn>
+                    {paying.method === "Check" || paying.method === "Mail Check"
+                      ? <Btn kind="primary" onClick={() => setCheckOpen(true)}>Write check</Btn>
+                      : <Btn kind="primary" disabled={busy || !(Number(paying.amount) > 0)} onClick={markSent}><Check size={14} /> {paying.method === "Cash" ? "Paid" : "Sent"}</Btn>}
+                  </div>
+                </div>
+              ) : (
+                <Btn kind="primary" onClick={() => setPaying({ method: fr.method || "ACH", amount: String(fr.invoiceAmount ?? cost), date: today(), ref: "" })}>Pay the broker</Btn>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {checkOpen && (
+        <WriteCheck
+          start={{ payee: b?.company || current, amount: Number(paying?.amount) || cost, memo: `Freight ${existing.number}${fr.invoiceNumber ? `, invoice ${fr.invoiceNumber}` : ""}` }}
+          onSaved={(row, n) => settle({ at: new Date().toISOString(), sentAt: new Date().toISOString(), clearedAt: null, date: row.date, by: me || null, method: "Check", via: `Check #${n}`, ref: String(n), amount: Number(row.amount) || 0, checkId: row.id })}
+          onClose={() => { setCheckOpen(false); setPaying(null); }}
         />
       )}
     </Section>
@@ -234,6 +410,8 @@ function Builder({ id }) {
   const [flash, setFlash] = useState("");
   // The load builder, open or folded. Unset follows the station.
   const [loadOpen, setLoadOpen] = useState(null);
+  // Asking before moving on with steps left undone.
+  const [moveAsk, setMoveAsk] = useState(false);
 
   if (id && !existing) return <div className="text-faint">Truckload not found. <a className="underline" href="#/truckloads">Back</a></div>;
 
@@ -352,7 +530,7 @@ function Builder({ id }) {
     delivered: {
       job: "It's here. Count what came off and confirm it.",
       checks: [{ done: arrived, label: "Counts confirmed (Truck arrived, below)" }],
-      note: "Confirming moves it to Needs payment.",
+      note: "Confirming the counts moves it to Needs payment.",
     },
     needs_payment: {
       job: "Pay each vendor their way, then mark it cleared when it leaves our account.",
@@ -361,7 +539,7 @@ function Builder({ id }) {
         const name = vendorOf(sid)?.name || "Vendor";
         return { done: isCleared(pay), half: !!pay && !isCleared(pay), label: `${name}: ${pay ? (isCleared(pay) ? `paid by ${pay.via}` : `sent by ${pay.via}, waiting to clear`) : `${money(owedFor(existing, sid))} to pay`}` };
       }),
-      note: "Turns Paid by itself when every payment has cleared.",
+      note: "Turns Paid by itself when every payment, freight included, has cleared.",
     },
     paid: {
       job: "Done. Everything's paid.",
@@ -371,10 +549,16 @@ function Builder({ id }) {
       }),
     },
   }[stage] || { job: "", checks: [] };
+  // The checklist itself is shared with the board, so both ask the same things.
+  if (existing) station.checks = stationChecks({ ...t, id: existing.id, status: stage }, { vendors, pos, settings });
+  const undone = station.checks.filter((c) => !c.done);
+  const [asking, setAsking] = [moveAsk, setMoveAsk];
+  const tryNext = () => (undone.length ? setAsking(true) : advance());
 
   // A paid truck that was never confirmed has nothing left to confirm.
   const arrivalPanel = existing && stage !== "planning" && !(stage === "paid" && !arrived) ? <ArrivalPanel t={existing} live={live} order={order} dirty={dirty} persist={persist} /> : null;
   const payPanel = existing && ["delivered", "needs_payment", "paid"].includes(stage) ? <PayPanel t={existing} order={order} dirty={dirty} persist={persist} /> : null;
+  const freightPanel = <FreightPanel t={t} existing={existing} set={set} stage={stage} dirty={dirty} persist={persist} />;
   const driverPanel = existing ? <DriverPanel t={existing} live={live} order={order} dirty={dirty} /> : null;
   const loadBody = (
     <div className="space-y-5">
@@ -556,13 +740,13 @@ function Builder({ id }) {
   );
   // What comes first at each station.
   const sections = {
-    planning: [loadFold],
-    booked: [loadFold, driverPanel],
-    picked_up: [driverPanel, arrivalPanel, loadFold],
-    delivered: [arrivalPanel, driverPanel, loadFold],
-    needs_payment: [payPanel, arrivalPanel, loadFold, driverPanel],
-    paid: [payPanel, arrivalPanel, loadFold, driverPanel],
-  }[stage] || [loadFold, arrivalPanel, payPanel, driverPanel];
+    planning: [freightPanel, loadFold],
+    booked: [freightPanel, loadFold, driverPanel],
+    picked_up: [driverPanel, arrivalPanel, freightPanel, loadFold],
+    delivered: [arrivalPanel, freightPanel, driverPanel, loadFold],
+    needs_payment: [payPanel, freightPanel, arrivalPanel, loadFold, driverPanel],
+    paid: [payPanel, freightPanel, arrivalPanel, loadFold, driverPanel],
+  }[stage] || [freightPanel, loadFold, arrivalPanel, payPanel, driverPanel];
 
   return (
     <div className="space-y-5">
@@ -577,19 +761,28 @@ function Builder({ id }) {
 
       {flash && <div className="rounded-lg bg-moss-light text-moss px-4 py-3 text-sm font-semibold">{flash}</div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <Field label="Pickup date"><input type="date" className="field" value={t.date || ""} onChange={(e) => set({ date: e.target.value })} /></Field>
         <Field label="Status">
           <select className="field" value={t.status} onChange={(e) => set({ status: e.target.value })}>
             {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </Field>
-        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="From the broker" /></Field>
         <Field label="Zones"><div className="field bg-paper text-sm truncate">{zoneIds.map((z) => zones.find((x) => x.id === z)?.name).join(" + ") || "Set by vendors"}</div></Field>
       </div>
 
       {existing && <StationRoad stage={stage} />}
-      {existing && <StationCard station={station} stage={stage} nextStatus={nextStatus} onNext={advance} busy={saving} />}
+      {existing && <StationCard station={station} stage={stage} nextStatus={nextStatus} onNext={tryNext} busy={saving} />}
+      {asking && (
+        <Modal title={`Move ${t.number} to ${statusOf(nextStatus).label}?`} onClose={() => setAsking(false)}>
+          <div className="text-sm mb-2">These aren't done yet:</div>
+          <ul className="text-sm space-y-1 mb-4">{undone.map((c, i) => <li key={i} className="flex gap-2"><span className="text-warn">•</span>{c.label}</li>)}</ul>
+          <div className="flex justify-end gap-2">
+            <Btn onClick={() => setAsking(false)}>Not yet</Btn>
+            <Btn kind="primary" disabled={saving} onClick={async () => { setAsking(false); await advance(); }}>Move anyway <ArrowRight size={14} /></Btn>
+          </div>
+        </Modal>
+      )}
       {sections.map((el, i) => el && <div key={i}>{el}</div>)}
 
       {emailOpen && <BrokerEmail t={t} order={order} live={live} shop={shop} brokers={brokers} current={t.broker} lbs={lbs} units={units} onClose={() => setEmailOpen(false)}
@@ -655,8 +848,8 @@ function StationRoad({ stage }) {
 // What this station needs, ticked off as it happens, and the way on.
 function StationCard({ station, stage, nextStatus, onNext, busy }) {
   const next = STATUSES.find((x) => x.id === nextStatus);
-  // Past Delivered the truck moves on by itself (confirming, then paying).
-  const showNext = next && ["planning", "booked", "picked_up"].includes(stage);
+  // Every station can move on; steps left undone get asked about first.
+  const showNext = !!next;
   return (
     <div className="rounded-xl bg-ink text-white p-5">
       <div className="text-[11px] font-mono text-kraft-dark uppercase tracking-wider">{statusOf(stage).label}</div>

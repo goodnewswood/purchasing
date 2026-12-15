@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Truck } from "lucide-react";
+import { Truck, ArrowRight } from "lucide-react";
 import { useData, useMe } from "../store.jsx";
 import { priceFor, lineBf, lineLbs } from "../lib/catalog";
 import { money, num, shortDate, daysSince } from "../lib/format";
@@ -7,7 +7,7 @@ import { uid, nextNumber } from "../lib/db";
 import { go } from "../lib/nav";
 import { PageHeader, TierBadge } from "../ui.jsx";
 import { STOCK_KEYS, stockKeyFor, stockLabel, stockSize, stockFinish } from "../lib/vendorPage";
-import { STATUSES, isOut, takeOffAtPickup, truckVendors, owedFor, paymentFor, isCleared } from "../lib/trucks";
+import { STATUSES, statusOf, isOut, takeOffAtPickup, truckVendors, owedFor, paymentFor, isCleared, stationChecks, nextStatusOf, freightFor } from "../lib/trucks";
 
 const VENDOR_COLORS = ["#7E2F21", "#4A5D3A", "#B8862B", "#3F5A7A", "#7A4A6E", "#A65D21"];
 // Paid trucks pile up, so only the newest show.
@@ -19,7 +19,7 @@ const PAID_SHOWN = 8;
    next column to move it along. On a phone, the menu on each card does the
    same thing, since phones don't drag. */
 export default function Board() {
-  const { vendors, truckloads, activities, settings, saveTruckload, logActivity } = useData();
+  const { vendors, truckloads, activities, settings, pos, saveTruckload, logActivity } = useData();
   const [me] = useMe();
   const [over, setOver] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -91,8 +91,10 @@ export default function Board() {
   const moveTruck = (t, status) => run(async () => {
     if (t.status === status) return;
     if (isOut(t.status) && !isOut(status) && !confirm(`${t.number}'s units already came off the vendors' counts. Moving it back won't put them back. Move it anyway?`)) return;
-    const unpaid = truckVendors(t).filter((sid) => !isCleared(paymentFor(t, sid)));
-    if (status === "paid" && unpaid.length && !confirm(`No cleared payment is recorded yet for ${unpaid.map(vName).join(", ")}. Mark the truck paid anyway? Paying from the truck's page keeps a record of how.`)) return;
+ // Moving ahead with this station's steps left undone asks first, listing them.
+    const ahead = STATUSES.findIndex((s) => s.id === status) > STATUSES.findIndex((s) => s.id === (t.status || "planning"));
+    const undone = ahead ? stationChecks(t, { vendors, pos, settings }).filter((c) => !c.done) : [];
+    if (undone.length && !confirm(`${t.number}: these aren't done yet at ${statusOf(t.status).label}:\n\n${undone.map((c) => `• ${c.label}`).join("\n")}\n\nMove it to ${statusOf(status).label} anyway?`)) return;
     const saved = await saveTruckload({ ...t, status });
     // Leaving a vendor's lot takes the units off their count, once.
     if (!isOut(t.status) && isOut(status)) await takeOffAtPickup(saved, { activities, settings, logActivity, saveTruckload, me });
@@ -149,7 +151,7 @@ export default function Board() {
               onDragOver={(e) => { e.preventDefault(); setOver(st.id); }} onDragLeave={() => setOver((o) => (o === st.id ? null : o))} onDrop={(e) => dropOnColumn(e, st.id)}>
               {head(st.label, list.length, owed > 0 ? `${money(owed)} to pay` : null)}
               {shown.map((t) => (
-                <TruckCard key={t.id} t={t} truck={truck} vName={vName}
+                <TruckCard key={t.id} t={t} truck={truck} vName={vName} freight={freightFor(settings, t.id)} checks={stationChecks(t, { vendors, pos, settings })}
                   onDrag={(e) => drag(e, { truck: t.id })} onDrop={(e) => dropOnTruck(e, t)} onMove={(status) => moveTruck(t, status)} />
               ))}
               {list.length > shown.length && <div className="text-xs text-faint px-1">{list.length - shown.length} older paid trucks. See Truckloads.</div>}
@@ -228,7 +230,7 @@ function ShopCard({ shop, trucks, onDrag, onPick }) {
 }
 
 // A truck with its load drawn as a deck of spots, colored by vendor, and a weight bar.
-function TruckCard({ t, truck, vName, onDrag, onDrop, onMove }) {
+function TruckCard({ t, truck, vName, freight, checks, onDrag, onDrop, onMove }) {
   const live = (t.picks || []).filter((p) => p.supplierId && Number(p.units) > 0);
   const sids = truckVendors(t);
   const color = (sid) => VENDOR_COLORS[sids.indexOf(sid) % VENDOR_COLORS.length];
@@ -287,7 +289,17 @@ function TruckCard({ t, truck, vName, onDrag, onDrop, onMove }) {
       </div>
       {paying && sids.length > 0 && <div className="text-[11px] mt-1.5 text-faint">{paidN} of {sids.length} paid{sentN ? `, ${sentN} sent` : ""} · {money(goods)} for the wood · {num(Math.round(bf))} bf</div>}
 
-      <select className="field py-1 text-xs mt-2" value="" onChange={(e) => e.target.value && onMove(e.target.value)} aria-label={`Move ${t.number}`}>
+      {/* Freight at a glance: broker, cost, invoice in. */}
+      {(t.broker || Number(t.freight) > 0) && (
+        <div className="text-[11px] text-faint mt-1.5 truncate">Freight: {t.broker ? t.broker.trim() : "no broker"}{Number(t.freight) ? ` · ${money(t.freight)}` : ""}{paying ? ((freight.invoices || []).length ? " · invoice in" : " · no invoice yet") : ""}{freight.paid ? (isCleared(freight.paid) ? " · paid" : " · sent") : ""}</div>
+      )}
+      {nextStatusOf(t.status) && (
+        <button onClick={() => onMove(nextStatusOf(t.status))} className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-ink text-white px-2 py-1.5 text-xs font-semibold hover:bg-ink-2">
+          Move to {statusOf(nextStatusOf(t.status)).label} <ArrowRight size={13} />
+          {checks.some((c) => !c.done) && <span className="ml-1 rounded-full bg-warn px-1.5 text-[10px]">{checks.filter((c) => !c.done).length} left</span>}
+        </button>
+      )}
+      <select className="field py-1 text-xs mt-1.5" value="" onChange={(e) => e.target.value && onMove(e.target.value)} aria-label={`Move ${t.number}`}>
         <option value="">Move to…</option>
         {STATUSES.filter((s) => s.id !== t.status).map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
       </select>

@@ -55,7 +55,7 @@ export function WriteCheck({ onClose, start = {}, onSaved }) {
   const cs = settings.checks || { nextNumber: 1001 };
   const startVendor = vendors.find((x) => x.id === start.sid);
   const [sid, setSid] = useState(start.sid || "");
-  const [payee, setPayee] = useState(startVendor ? startVendor.pv.check_payee || startVendor.name : "");
+  const [payee, setPayee] = useState(startVendor ? startVendor.pv.check_payee || startVendor.name : start.payee || "");
   const [picked, setPicked] = useState(() => (start.poIds || []).filter((id) => pos.some((p) => p.id === id && p.paymentStatus !== "Paid")));
   const [amount, setAmount] = useState(start.amount ? Number(start.amount).toFixed(2) : "");
   const [memo, setMemo] = useState(start.memo || "");

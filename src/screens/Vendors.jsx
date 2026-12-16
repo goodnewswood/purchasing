@@ -562,14 +562,22 @@ function Inventory({ vendor, acts, truckloads, me }) {
         <div className="space-y-3">
           <div className="text-sm text-faint">Units they have now. Leave a size blank if they have none.</div>
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-            {editKeys.map((k) => (
+            {Object.keys(edit).map((k) => (
               <label key={k} className="block">
-                <span className="text-[11px] font-mono text-faint">{stockLabel(k)}</span>
+                <span className="text-[11px] font-mono text-faint"><b className="text-ink">{k}</b> {stockLabel(k)}</span>
                 <input type="number" min="0" step="any" inputMode="decimal" className="field py-1.5" aria-label={`Units of ${k}`}
                   value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
               </label>
             ))}
           </div>
+          {/* Any other size, natural or painted (Leo, Dec 16: 165P and the rest). */}
+          {STOCK_KEYS.some((k) => !(k in edit)) && (
+            <select className="field py-1.5 w-auto text-sm" value="" aria-label="Add a size"
+              onChange={(e) => e.target.value && setEdit({ ...edit, [e.target.value]: "" })}>
+              <option value="">+ Add a size…</option>
+              {STOCK_KEYS.filter((k) => !(k in edit)).map((k) => <option key={k} value={k}>{k} · {stockLabel(k)}</option>)}
+            </select>
+          )}
           <div className="flex justify-end gap-2">
             <Btn onClick={() => setEdit(null)} disabled={saving}>Cancel</Btn>
             <Btn kind="primary" onClick={save} disabled={saving}>{saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save count</Btn>

@@ -638,7 +638,8 @@ function ActivityLog({ vendor, acts, me }) {
     setSaving(false);
   };
 
-  const stockKeys = useMemo(() => ["165", "166", "185", "186", "185P", "186P"], []);
+  // The usual sizes, plus any other size or painted version added from the dropdown.
+  const stockKeys = [...new Set(["165", "166", "185", "186", "185P", "186P", ...Object.keys(f.stock)])];
 
   return (
     <Section title="Activity">
@@ -656,11 +657,18 @@ function ActivityLog({ vendor, acts, me }) {
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
             {stockKeys.map((k) => (
               <label key={k} className="block">
-                <span className="text-[11px] font-mono text-faint">{k}</span>
-                <input type="number" min="0" className="field py-1.5 text-sm" value={f.stock[k] ?? ""} onChange={(e) => setF({ ...f, stock: { ...f.stock, [k]: e.target.value } })} />
+                <span className="text-[11px] font-mono text-faint" title={stockLabel(k)}>{k}</span>
+                <input type="number" min="0" className="field py-1.5 text-sm" aria-label={`Units of ${k}`} value={f.stock[k] ?? ""} onChange={(e) => setF({ ...f, stock: { ...f.stock, [k]: e.target.value } })} />
               </label>
             ))}
           </div>
+          {STOCK_KEYS.some((k) => !stockKeys.includes(k)) && (
+            <select className="field py-1.5 w-auto text-sm mt-1.5" value="" aria-label="Add a size"
+              onChange={(e) => e.target.value && setF({ ...f, stock: { ...f.stock, [e.target.value]: "" } })}>
+              <option value="">+ Add a size…</option>
+              {STOCK_KEYS.filter((k) => !stockKeys.includes(k)).map((k) => <option key={k} value={k}>{k} · {stockLabel(k)}</option>)}
+            </select>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Expect more by"><input type="date" className="field" value={f.restock_date} onChange={(e) => setF({ ...f, restock_date: e.target.value })} /></Field>

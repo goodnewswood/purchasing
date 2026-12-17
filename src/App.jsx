@@ -112,6 +112,8 @@ export default function App() {
         <div className="px-5 pt-6 pb-4">
           <div className="text-[11px] tracking-[0.2em] text-kraft-dark font-mono">GNWS</div>
           <div className="text-xl font-extrabold tracking-tight">Purchasing</div>
+          {/* Our beaver under the name, like Ops (Leo, Dec 17). Holiday hat for now; the plain one is /logos/beaver.png. */}
+          <img src="/logos/beaver-holiday.png" alt="Good News Wood Salvation beaver" className="mt-3 h-20 w-auto" />
           <div className="mt-4"><UndoRedo dark shortcuts /></div>
         </div>
         <nav className="flex-1 px-2 space-y-0.5">
@@ -138,7 +140,8 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="md:hidden sticky top-0 z-30 bg-ink text-white px-4 py-3 flex items-center justify-between">
-          <div className="font-extrabold tracking-tight">GNWS Purchasing</div>
+          {/* Smaller on a phone, since this bar stays on screen while scrolling. */}
+          <div className="flex items-center gap-2 font-extrabold tracking-tight"><img src="/logos/beaver-holiday.png" alt="" className="h-9 w-auto" />GNWS Purchasing</div>
           <div className="ml-auto mr-2"><UndoRedo /></div>
           <select className="rounded bg-ink-2 border border-white/10 px-2 py-1 text-xs" value={me} onChange={(e) => setMe(e.target.value)}>
             <option value="">Who are you?</option>

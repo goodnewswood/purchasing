@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone, Truck, ArrowRight } from "lucide-react";
+import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone, Truck, ArrowRight, Pencil } from "lucide-react";
 import { useData, useMe } from "../store.jsx";
 import { SIZES, FINISHES, sizeOf, finishLabel, priceFor, lineBf, lineBoards, lineLbs, lineCost, skuFor, tierLabel } from "../lib/catalog";
 import { bestRoute, mapsLink, miles } from "../lib/route";
@@ -696,10 +696,13 @@ function Builder({ id }) {
   const needLines = live.filter((r) => !hasPO.has(r.supplierId));
 
   const persist = async (extra = {}) => {
+    const name = (t.number || "").trim();
+    if (!name) { alert("Give the truck a name before saving."); return existing; }
+    if (truckloads.some((x) => x.id !== t.id && (x.number || "").trim() === name)) { alert(`Another truck is already called ${name}. Pick a different name.`); return existing; }
     setSaving(true);
     const row = {
       ...(t.id ? { id: t.id } : {}),
-      number: t.number, date: t.date || null, status: t.status, freight: t.freight === "" ? null : Number(t.freight),
+      number: name, date: t.date || null, status: t.status, freight: t.freight === "" ? null : Number(t.freight),
       notes: t.notes || null, picks: t.picks.filter((p) => p.supplierId), route: t.route_locked ? { locked: true, order: order.map((s) => s.id) } : order.map((s) => s.id),
       zone_ids: zoneIds, po_ids: t.po_ids || [], broker: t.broker || brokers[0]?.name || null, ...extra,
     };
@@ -993,7 +996,13 @@ function Builder({ id }) {
     <div className="space-y-5">
       <a href="#/truckloads" className="inline-flex items-center gap-1 text-sm text-faint hover:text-ink"><ChevronLeft size={15} /> All truckloads</a>
 
-      <PageHeader title={<span className="flex items-center gap-3">Truckload <span className="font-mono text-lg text-faint">{t.number}</span></span>} sub={t.date ? longDate(t.date) : "No pickup date yet"}>
+      <PageHeader title={<span className="flex items-center gap-3 flex-wrap">Truckload
+        {/* The truck's name is editable (Leo, Dec 17). It saves with the truck. */}
+        <label className="inline-flex items-center gap-1.5 rounded-md border border-transparent hover:border-kraft-dark focus-within:border-kraft-dark px-1.5 -mx-1.5" title="Rename this truck">
+          <input aria-label="Truck name" className="font-mono text-lg text-faint bg-transparent outline-none min-w-0" size={Math.max(8, (t.number || "").length + 1)}
+            value={t.number || ""} onChange={(e) => set({ number: e.target.value })} />
+          <Pencil size={14} className="text-faint shrink-0" />
+        </label></span>} sub={t.date ? longDate(t.date) : "No pickup date yet"}>
         {existing && <Btn onClick={() => go(`truckloads/${existing.id}/bol`)} disabled={dirty} title={dirty ? "Save first" : "Print bill of lading"}><Printer size={14} /> BOL</Btn>}
         {existing && <Btn onClick={() => go(`truckloads/${existing.id}/driver`)} disabled={dirty} title={dirty ? "Save first" : "See the driver's phone page"}><Smartphone size={14} /> Driver view</Btn>}
         {existing && <Btn onClick={() => { if (confirm("Delete this truckload? POs already created stay.")) { deleteTruckload(existing.id); go("truckloads"); } }}><Trash2 size={14} /></Btn>}

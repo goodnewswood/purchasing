@@ -16,6 +16,8 @@ import { STATUSES, statusOf, isOut, takeOffAtPickup, latestTold, unitsText, truc
 import { brokerFor } from "../lib/brokers";
 import { shrink } from "../lib/photos";
 import { WriteCheck } from "./Checks.jsx";
+import RigPicture from "../RigPicture.jsx";
+import { OUR_TRUCK, isOurTruck, rigFor, placeOnRig, spanOf, TRIP_PREFIX, tripFor, tripMiles, tripTotal } from "../lib/rigs";
 
 const VENDOR_COLORS = ["#7E2F21", "#4A5D3A", "#B8862B", "#3F5A7A", "#7A4A6E", "#A65D21"];
 
@@ -300,13 +302,15 @@ async function uploadInvoice(file, number, folder = "freight-invoices") {
    much is paid and how much is left. */
 function TotalOwed({ t, settings, id }) {
   const fr = id ? freightFor(settings, id) : {};
+  const ours = isOurTruck(t);
   const sids = truckVendors(t);
   const goods = sids.reduce((s, sid) => s + owedFor(t, sid), 0);
   const freight = Number(fr.invoiceAmount) > 0 ? Number(fr.invoiceAmount) : Number(t.freight) || 0;
   const goodsPaid = sids.filter((sid) => paymentFor(t, sid)).reduce((s, sid) => s + owedFor(t, sid), 0);
   // Trucks marked Paid before the broker was tracked here count the freight as paid.
-  const freightPaid = fr.paid || t.status === "paid" ? freight : 0;
-  const total = goods + freight;
+  // Our own trip is fuel and costs already spent, so it shows but isn't owed.
+  const freightPaid = !ours && (fr.paid || t.status === "paid") ? freight : 0;
+  const total = goods + (ours ? 0 : freight);
   const left = Math.max(0, total - goodsPaid - freightPaid);
   if (!total) return null;
   return (
@@ -317,7 +321,7 @@ function TotalOwed({ t, settings, id }) {
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
         <span><span className="text-faint">Vendors</span> <b>{money(goods)}</b></span>
-        <span><span className="text-faint">Freight</span> <b>{freight ? money(freight) : "not set"}</b>{Number(fr.invoiceAmount) > 0 ? <span className="text-faint"> (invoice)</span> : freight ? <span className="text-faint"> (quote)</span> : null}</span>
+        <span><span className="text-faint">{ours ? "Our trip" : "Freight"}</span> <b>{freight ? money(freight) : ours ? "nothing yet" : "not set"}</b>{ours ? <span className="text-faint"> (already spent, not owed)</span> : Number(fr.invoiceAmount) > 0 ? <span className="text-faint"> (invoice)</span> : freight ? <span className="text-faint"> (quote)</span> : null}</span>
         <span><span className="text-faint">Paid</span> <b>{money(goodsPaid + freightPaid)}</b></span>
         <span className={left ? "text-redwood" : "text-moss"}><span className="opacity-80">Left to pay</span> <b>{money(left)}</b></span>
       </div>
@@ -339,6 +343,7 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
   const known = brokers.find((b) => (b.name || "").trim() === current);
   const b = known || (current ? brokerFor(settings, current) : null);
   const cost = Number(t.freight) || 0;
+  const ours = current === OUR_TRUCK;
   const afterDelivery = ["delivered", "needs_payment", "paid"].includes(stage);
 
   const saveFreight = (patch) => saveSetting(FREIGHT_PREFIX + existing.id, { ...fr, ...patch });
@@ -377,22 +382,27 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
     <Section title="Freight" action={cost ? <span className="text-sm font-semibold">{money(cost)}</span> : null}>
       <div className="grid sm:grid-cols-3 gap-3">
         <Field label="Broker">
-          <select className="field" value={known ? known.name : current ? "__typed" : ""} onChange={(e) => {
-            if (e.target.value === "__add") setAdding({ name: "", company: "", phone: "", email: "" });
+          <select className="field" value={ours ? "__ours" : known ? known.name : current ? "__typed" : ""} onChange={(e) => {
+            if (e.target.value === "__ours") set({ broker: OUR_TRUCK, freight: existing ? tripTotal(tripFor(settings, existing.id), rigFor({ broker: OUR_TRUCK }, settings)).total || "" : "" });
+            else if (e.target.value === "__add") setAdding({ name: "", company: "", phone: "", email: "" });
             else if (e.target.value !== "__typed") set({ broker: e.target.value || null });
           }}>
             <option value="">Pick a broker</option>
             {brokers.map((x) => <option key={x.name} value={x.name}>{x.name}{x.company ? ` · ${x.company}` : ""}</option>)}
-            {current && !known && <option value="__typed">{current} (not in the broker list)</option>}
+            <option value="__ours">We haul it: the Allison + red trailer</option>
+            {current && !known && !ours && <option value="__typed">{current} (not in the broker list)</option>}
             <option value="__add">+ Add a broker…</option>
           </select>
         </Field>
-        <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="What the broker quoted" /></Field>
+        {ours
+          ? <Field label="Trip cost"><div className="field bg-paper">{cost ? money(cost) : "Adds up from the trip below"}</div></Field>
+          : <Field label="Freight cost ($)"><input type="number" className="field" value={t.freight ?? ""} onChange={(e) => set({ freight: e.target.value })} placeholder="What the broker quoted" /></Field>}
         <div className="text-sm self-end pb-2 min-w-0">
           {b?.company && <div className="font-semibold truncate">{b.company}</div>}
           {b?.phone && <a className="block underline truncate" href={`tel:${b.phone}`}>{formatPhone(b.phone)}</a>}
           {b?.email && <a className="block underline truncate" href={`mailto:${b.email}`}>{b.email}</a>}
-          {current && !known && <button className="text-xs underline text-faint" onClick={() => setAdding({ name: current, company: "", phone: "", email: "" })}>Save {current} to the broker list</button>}
+          {ours && <div className="text-faint text-xs">12 units on the Allison, 6 on the red trailer</div>}
+          {current && !known && !ours && <button className="text-xs underline text-faint" onClick={() => setAdding({ name: current, company: "", phone: "", email: "" })}>Save {current} to the broker list</button>}
         </div>
       </div>
       {dirty && (t.broker !== existing?.broker || String(t.freight ?? "") !== String(existing?.freight ?? "")) && <div className="text-xs text-warn mt-2">Press Save at the top to keep the broker and cost.</div>}
@@ -410,7 +420,11 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
         </div>
       )}
 
-      {existing && afterDelivery && (
+      {ours && (existing
+        ? <OurTrip t={existing} persist={persist} />
+        : <div className="text-xs text-faint mt-3">Save the truck first, then the trip's miles and fuel go here.</div>)}
+
+      {existing && afterDelivery && !ours && (
         <div className="mt-4 pt-4 border-t border-kraft space-y-3">
           <div className="font-semibold text-sm">Broker's invoice</div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -490,6 +504,121 @@ function FreightPanel({ t, existing, set, stage, dirty, persist }) {
   );
 }
 
+/* Our own trip (Leo, Dec 17): when we haul it on the Allison, the freight is
+   what the trip costs us: fuel and anything else bought on the road, plus a
+   wear rate per mile if one is set in Settings. No driver rate. Each change
+   saves right away and puts the new total on the truck as its freight. */
+function OurTrip({ t, persist }) {
+  const { settings, saveSetting } = useData();
+  const [me] = useMe();
+  const trip = tripFor(settings, t.id);
+  const rig = rigFor(t, settings);
+  const [fuel, setFuel] = useState(null); // { date, amount, gallons, where }
+  const [other, setOther] = useState(null); // { label, amount }
+  const [busy, setBusy] = useState(false);
+  const mi = tripMiles(trip);
+  const sum = tripTotal(trip, rig);
+
+  const save = async (patch) => {
+    setBusy(true);
+    try {
+      const next = { ...trip, ...patch };
+      await saveSetting(TRIP_PREFIX + t.id, next);
+      const total = tripTotal(next, rig).total;
+      if (total !== (Number(t.freight) || 0)) await persist({ freight: total || null });
+    } finally { setBusy(false); }
+  };
+  const addFuel = async (files) => {
+    setBusy(true);
+    try {
+      const urls = [];
+      for (const f of files || []) urls.push({ url: await uploadInvoice(f, t.number, "fuel-receipts"), name: f.name });
+      await save({ fuel: [...(trip.fuel || []), { id: uid(), date: fuel.date, amount: Number(fuel.amount) || 0, gallons: Number(fuel.gallons) || null, where: fuel.where.trim(), files: urls, by: me || null }] });
+      setFuel(null);
+    } catch (e) {
+      alert(`That receipt didn't upload: ${e?.message || e}.`);
+    } finally { setBusy(false); }
+  };
+  const milesField = (key, label) => (
+    <Field label={label}>
+      <input type="number" className="field" defaultValue={trip[key] ?? ""} placeholder="Odometer"
+        onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== (trip[key] ?? null)) save({ [key]: v }); }} />
+    </Field>
+  );
+
+  return (
+    <div className="mt-4 pt-4 border-t border-kraft space-y-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="font-semibold text-sm">Our trip</div>
+        <div className="text-sm"><span className="text-faint">Trip cost</span> <b>{money(sum.total)}</b></div>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {milesField("startMiles", "Starting mileage")}
+        {milesField("endMiles", "Ending mileage")}
+        <div className="self-end pb-2 text-sm">{mi ? <><b>{num(mi)}</b> miles{rig.perMile ? <span className="text-faint"> · {money(sum.wear)} wear</span> : null}</> : <span className="text-faint">Miles show once both are in</span>}</div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between">
+          <div className="text-xs font-mono uppercase tracking-wider text-faint">Fuel {sum.fuel ? `· ${money(sum.fuel)}` : ""}</div>
+          {!fuel && <Btn kind="soft" onClick={() => setFuel({ date: today(), amount: "", gallons: "", where: "" })}><Plus size={14} /> Add fuel</Btn>}
+        </div>
+        {(trip.fuel || []).map((f) => (
+          <div key={f.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm py-1 border-b border-kraft/60">
+            <span className="text-faint w-16">{f.date ? shortDate(f.date) : ""}</span>
+            <b>{money(f.amount)}</b>
+            {f.gallons ? <span className="text-faint">{f.gallons} gal</span> : null}
+            <span className="flex-1 truncate">{f.where}</span>
+            {(f.files || []).map((x, i) => <a key={i} href={x.url} target="_blank" rel="noreferrer" className="underline text-xs">Receipt</a>)}
+            <button aria-label="Remove fuel" className="text-faint hover:text-ink" disabled={busy} onClick={() => { if (confirm("Take this fuel stop off the trip?")) save({ fuel: trip.fuel.filter((x) => x.id !== f.id) }); }}><Trash2 size={13} /></button>
+          </div>
+        ))}
+        {fuel && (
+          <div className="rounded-lg bg-paper p-3 mt-2 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+            <Field label="Date"><input type="date" className="field" value={fuel.date} onChange={(e) => setFuel({ ...fuel, date: e.target.value })} /></Field>
+            <Field label="Amount ($)"><input type="number" step="0.01" className="field" value={fuel.amount} onChange={(e) => setFuel({ ...fuel, amount: e.target.value })} /></Field>
+            <Field label="Gallons"><input type="number" step="0.01" className="field" value={fuel.gallons} onChange={(e) => setFuel({ ...fuel, gallons: e.target.value })} /></Field>
+            <Field label="Where"><input className="field" value={fuel.where} onChange={(e) => setFuel({ ...fuel, where: e.target.value })} placeholder="Station, town" /></Field>
+            <div className="flex flex-wrap gap-2 col-span-2 sm:col-span-1">
+              <Btn onClick={() => setFuel(null)}>Cancel</Btn>
+              <label>
+                <span className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm font-semibold cursor-pointer bg-ink text-white border-ink ${busy || !(Number(fuel.amount) > 0) ? "opacity-50 pointer-events-none" : ""}`}>Add with receipt</span>
+                <input type="file" accept="image/*,application/pdf" className="hidden" disabled={busy || !(Number(fuel.amount) > 0)} onChange={(e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) addFuel(f); }} />
+              </label>
+              <Btn disabled={busy || !(Number(fuel.amount) > 0)} onClick={() => addFuel([])}>Add fuel</Btn>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between">
+          <div className="text-xs font-mono uppercase tracking-wider text-faint">Other costs {sum.other ? `· ${money(sum.other)}` : ""}</div>
+          {!other && <Btn kind="soft" onClick={() => setOther({ label: "", amount: "" })}><Plus size={14} /> Add a cost</Btn>}
+        </div>
+        {(trip.other || []).map((f) => (
+          <div key={f.id} className="flex items-center gap-3 text-sm py-1 border-b border-kraft/60">
+            <span className="flex-1 truncate">{f.label}</span>
+            <b>{money(f.amount)}</b>
+            <button aria-label="Remove cost" className="text-faint hover:text-ink" disabled={busy} onClick={() => { if (confirm("Take this cost off the trip?")) save({ other: trip.other.filter((x) => x.id !== f.id) }); }}><Trash2 size={13} /></button>
+          </div>
+        ))}
+        {other && (
+          <div className="rounded-lg bg-paper p-3 mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+            <Field label="What" className="col-span-2"><input className="field" value={other.label} onChange={(e) => setOther({ ...other, label: e.target.value })} placeholder="Straps, tolls, a motel, food" /></Field>
+            <Field label="Amount ($)"><input type="number" step="0.01" className="field" value={other.amount} onChange={(e) => setOther({ ...other, amount: e.target.value })} /></Field>
+            <div className="flex gap-2">
+              <Btn onClick={() => setOther(null)}>Cancel</Btn>
+              <Btn kind="primary" disabled={busy || !other.label.trim() || !(Number(other.amount) > 0)} onClick={async () => { await save({ other: [...(trip.other || []), { id: uid(), label: other.label.trim(), amount: Number(other.amount) }] }); setOther(null); }}><Check size={14} /> Add</Btn>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="text-xs text-faint">The trip cost is this truck's freight, so it counts in the landed cost. It isn't owed to anyone, so it doesn't add to what's left to pay.</div>
+    </div>
+  );
+}
+
 /* ---------------- Builder ---------------- */
 
 const blankPick = () => ({ key: uid(), supplierId: "", size: "185", finish: "natural", units: "", perUnit: "", bfPerUnit: "", price: "", wet: false });
@@ -535,8 +664,10 @@ function Builder({ id }) {
   const bf = live.reduce((s, r) => s + r.bf, 0);
   const goods = live.reduce((s, r) => s + r.cost, 0);
   const freight = Number(t.freight) || 0;
-  const overSpots = spotsUsed > truck.spots;
-  const overWeight = lbs > truck.maxLbs;
+  // The 53 ft flatbed, or our Allison and red trailer when we haul it.
+  const rig = rigFor(t, settings);
+  const overSpots = spotsUsed > rig.spots;
+  const overWeight = rig.maxLbs > 0 && lbs > rig.maxLbs;
 
   // Route: one stop per vendor, shortest order ending at the shop.
   const stops = [...new Set(live.map((r) => r.supplierId))].map((sid) => {
@@ -554,7 +685,7 @@ function Builder({ id }) {
     return sum + (miles(s, next) || 0);
   }, 0) : 0;
 
-  const deck = placeOnDeck(order, live, truck);
+  const deck = placeOnRig(order, live, rig);
 
   /* POs go out one vendor at a time. A vendor that already has a PO from
      this truck is skipped, so someone can add more vendors later and make
@@ -616,7 +747,8 @@ function Builder({ id }) {
         { done: !overSpots && !overWeight && live.length > 0, label: "Fits the truck (spots and weight)" },
         { done: stops.length > 0 && missingInfo.length === 0, label: "Every stop on the map" },
       ],
-      go: { label: "Email a broker", onClick: () => setEmailOpen(true), disabled: live.length === 0 },
+      // No broker to email when we haul it ourselves.
+      go: isOurTruck(t) ? null : { label: "Email a broker", onClick: () => setEmailOpen(true), disabled: live.length === 0 },
     },
     booked: {
       job: "Lock in the freight, send the POs and get the driver his link.",
@@ -668,7 +800,7 @@ function Builder({ id }) {
   const driverPanel = existing ? <DriverPanel t={existing} live={live} order={order} dirty={dirty} /> : null;
   const loadBody = (
     <div className="space-y-5">
-      <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={truck} overSpots={overSpots} overWeight={overWeight} />
+      <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={rig} overSpots={overSpots} overWeight={overWeight} />
 
       {existing && <CalcRecords truck={existing} />}
 
@@ -802,8 +934,11 @@ function Builder({ id }) {
           )}
         </Section>
 
-        <Section title="How it loads" action={<span className="text-xs text-faint">nose on the left</span>}>
-          <TruckPicture deck={deck} truck={truck} colorOf={colorOf} />
+        <Section title="How it loads" action={<span className="text-xs text-faint">{rig.name}, cab on the right</span>}>
+          <div className="flex items-center gap-2">
+            <RigPicture rig={rig} cells={deck.cells} colorOf={colorOf} labels maxWidth={rig.kind === "allison" ? 560 : 760} className="mx-auto" />
+            {deck.overflow > 0 && <div className="text-xs font-bold text-warn px-1 shrink-0">+{deck.overflow} won't fit</div>}
+          </div>
           <div className="flex flex-wrap gap-3 mt-3 text-xs">
             {order.map((s) => <span key={s.id} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: colorOf(s.id) }} /> {s.name}</span>)}
           </div>
@@ -814,7 +949,7 @@ function Builder({ id }) {
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
           <Num label="Board feet" value={num(bf)} />
           <Num label="Goods" value={money(goods)} />
-          <Num label="Freight" value={freight ? money(freight) : "Not set"} />
+          <Num label={isOurTruck(t) ? "Our trip" : "Freight"} value={freight ? money(freight) : "Not set"} />
           <Num label="Landed" value={money(goods + freight)} />
           <Num label="Landed $/bf" value={bf ? `$${((goods + freight) / bf).toFixed(3)}` : "n/a"} />
         </div>
@@ -991,7 +1126,17 @@ function TruckGauge({ units, used, lbs, truck, overSpots, overWeight }) {
   const bar = (val, max, over) => (
     <div className="h-2.5 rounded-full bg-kraft overflow-hidden"><div className={`h-full ${over ? "bg-warn" : "bg-moss"}`} style={{ width: `${Math.min(100, (val / max) * 100)}%` }} /></div>
   );
-  const limit = lbs / truck.maxLbs >= used / truck.spots ? "weight" : "space";
+  // Our own truck has no weight limit until one is set in Settings.
+  const limit = truck.maxLbs && lbs / truck.maxLbs >= used / truck.spots ? "weight" : "space";
+  if (!truck.maxLbs) return (
+    <div className="grid sm:grid-cols-2 gap-3">
+      <div className="card p-4">
+        <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Weight</span><span className="text-faint">{num(lbs)} lbs</span></div>
+        <div className="text-xs text-faint">No max weight for {truck.name} yet. Set it in Settings to have it checked.</div>
+      </div>
+      <SpotsCard units={units} used={used} truck={truck} overSpots={overSpots} bar={bar} limit={limit} />
+    </div>
+  );
   return (
     <div className="grid sm:grid-cols-2 gap-3">
       <div className="card p-4">
@@ -999,14 +1144,18 @@ function TruckGauge({ units, used, lbs, truck, overSpots, overWeight }) {
         {bar(lbs, truck.maxLbs, overWeight)}
         <div className="text-xs mt-1.5 text-faint">{overWeight ? `${num(lbs - truck.maxLbs)} lbs over` : `${num(truck.maxLbs - lbs)} lbs of room`}{limit === "weight" && units > 0 ? " · weight is the limit" : ""}</div>
       </div>
-      <div className="card p-4">
-        <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Spots</span><span className={overSpots ? "text-warn font-bold" : "text-faint"}>{used} / {truck.spots} spots{used !== units ? ` · ${units} units` : ""}</span></div>
-        {bar(used, truck.spots, overSpots)}
-        <div className="text-xs mt-1.5 text-faint">{overSpots ? `${used - truck.spots} spots too many` : `${truck.spots - used} spots open`}{limit === "space" && units > 0 ? " · space is the limit" : ""}</div>
-      </div>
+      <SpotsCard units={units} used={used} truck={truck} overSpots={overSpots} bar={bar} limit={limit} />
     </div>
   );
 }
+
+const SpotsCard = ({ units, used, truck, overSpots, bar, limit }) => (
+  <div className="card p-4">
+    <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Spots</span><span className={overSpots ? "text-warn font-bold" : "text-faint"}>{used} / {truck.spots} spots{used !== units ? ` · ${units} units` : ""}</span></div>
+    {bar(used, truck.spots, overSpots)}
+    <div className="text-xs mt-1.5 text-faint">{overSpots ? `${used - truck.spots} spots too many` : `${truck.spots - used} spots open`}{limit === "space" && units > 0 ? " · space is the limit" : ""}</div>
+  </div>
+);
 
 /* Deck space per unit. Standard units fill one spot; longer material runs
    down the trailer and covers that many courses in the same position. */
@@ -1016,58 +1165,6 @@ const SPANS = [
   { n: 3, label: "Extra long: 3 spots each" },
   { n: 4, label: "Extra long: 4 spots each" },
 ];
-const spanOf = (r) => Math.max(1, Math.round(Number(r.spotsPerUnit) || 1));
-
-/* Fill the truck in pickup order, nose first. Each unit takes the first
-   position that has room for its whole length. Returns the deck, one cell per
-   spot (course * perCourse + position), and how many spots didn't fit. */
-function placeOnDeck(order, live, truck) {
-  const courses = truck.courses || 8;
-  const per = truck.perCourse || 4;
-  const cells = Array(courses * per).fill(null);
-  let overflow = 0;
-  order.forEach((s) => live.filter((r) => r.supplierId === s.id).forEach((r) => {
-    const len = spanOf(r);
-    for (let u = 0; u < Number(r.units); u++) {
-      let spot = null;
-      for (let c = 0; c + len <= courses && !spot; c++) {
-        for (let p = 0; p < per && !spot; p++) {
-          if (Array.from({ length: len }, (_, k) => cells[(c + k) * per + p]).every((x) => !x)) spot = { c, p };
-        }
-      }
-      if (!spot) { overflow += len; continue; }
-      for (let k = 0; k < len; k++) cells[(spot.c + k) * per + spot.p] = { sid: s.id, label: r.size, first: k === 0, last: k === len - 1 };
-    }
-  }));
-  return { cells, overflow };
-}
-
-/* 8 courses down the trailer, each 2 units wide and 2 high. Shown from the
-   side as columns, with the two widths stacked as pairs. A long unit's extra
-   spots show in its color, faded and unlabeled, in the courses behind it. */
-function TruckPicture({ deck, truck, colorOf }) {
-  const courses = truck.courses || 8;
-  const per = truck.perCourse || 4;
-  return (
-    <div className="rounded-lg border-2 border-ink p-1.5 flex gap-2 overflow-x-auto">
-      {Array.from({ length: courses }, (_, c) => (
-        <div key={c} className="grid grid-cols-2 grid-rows-2 gap-0.5 flex-1 min-w-10">
-          {Array.from({ length: per }, (_, i) => {
-            const s = deck.cells[c * per + i];
-            return (
-              <div key={i} className="h-9 rounded-sm flex items-center justify-center text-[10px] font-bold text-white"
-                style={{ background: s ? colorOf(s.sid) : "#ece6d9", opacity: s && !s.first ? 0.55 : 1 }}>
-                {s && s.first ? s.label : ""}
-              </div>
-            );
-          })}
-        </div>
-      ))}
-      {deck.overflow > 0 && <div className="self-center text-xs font-bold text-warn px-1">+{deck.overflow}</div>}
-    </div>
-  );
-}
-
 /* ---------------- Driver link and progress ---------------- */
 
 const at = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

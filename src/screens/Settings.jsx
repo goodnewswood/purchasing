@@ -179,6 +179,8 @@ export default function Settings() {
           { key: "courses", label: "Courses", type: "number" }, { key: "perCourse", label: "Units per course", type: "number" },
           { key: "lbsPerBf", label: "Lbs per board foot", type: "number", step: "0.05" }, { key: "wetFactor", label: "Wet factor", type: "number", step: "0.05" },
         ]} />
+      <SettingForm title="Our truck (the Allison + red trailer)" keyName="allison" help="For loads we haul ourselves: 12 units on the Allison, 6 on the red trailer. Max weight is checked once it's set. Wear per mile adds to the trip cost on top of fuel; leave it blank to count fuel and costs only."
+        fields={[{ key: "maxLbs", label: "Max weight (lbs)", type: "number" }, { key: "perMile", label: "Wear per mile ($)", type: "number", step: "0.01" }]} />
       <SettingForm title="Shop (delivery)" keyName="shop" help="Where every truck delivers. The contact and phone print on bills of lading. Latitude and longitude place the shop for routing."
         fields={[{ key: "address", label: "Address", wide: true }, { key: "contact", label: "Receiving contact" }, { key: "phone", label: "Receiving phone" }, { key: "hours", label: "Receiving hours", placeholder: "Mon to Fri, 8:00 am to 4:30 pm" }, { key: "lat", label: "Latitude", type: "number", step: "0.0001" }, { key: "lng", label: "Longitude", type: "number", step: "0.0001" },
           { key: "directions", label: "Directions for drivers, one step per line", type: "textarea", wide: true, placeholder: "Turn off the highway at the second gravel road, not the first\nGo through the green gate and keep left\nUnload by the big barn" }]} />

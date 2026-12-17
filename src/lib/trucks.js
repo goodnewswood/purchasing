@@ -1,6 +1,7 @@
 import { hasCount, stockKeyFor, stockLabel } from "./vendorPage";
 import { driverLinksFor } from "./driver";
 import { lineCost, lineLbs, sizeOf } from "./catalog";
+import { isOurTruck, rigFor, spanOf, tripFor } from "./rigs";
 
 /* A truck's life, left to right on the board. After it's delivered and
    the counts are confirmed it waits on paying the vendors, then it's paid
@@ -118,7 +119,8 @@ export const freightFor = (settings, id) => settings?.[FREIGHT_PREFIX + id] || {
 export function allPaid(t, settings) {
   const vendorsDone = truckVendors(t).every((sid) => !!paymentFor(t, sid));
   const fr = freightFor(settings, t.id);
-  const freightDone = !(Number(t.freight) > 0) || !!fr.paid;
+  // Our own trip (the Allison) is already spent, so there's no broker to pay.
+  const freightDone = isOurTruck(t) || !(Number(t.freight) > 0) || !!fr.paid;
   return vendorsDone && freightDone;
 }
 
@@ -133,14 +135,16 @@ export function stationChecks(t, { vendors = [], pos = [], settings = {} }) {
   const sids = [...new Set(live.map((p) => p.supplierId))];
   const vOf = (sid) => vendors.find((v) => v.id === sid);
   const name = (sid) => vOf(sid)?.name || "Vendor";
-  const spots = live.reduce((s, p) => s + (Number(p.units) || 0) * Math.max(1, Math.round(Number(p.spotsPerUnit) || 1)), 0);
+  const spots = live.reduce((s, p) => s + (Number(p.units) || 0) * spanOf(p), 0);
   const lbs = live.reduce((s, p) => s + lineLbs(p, truck), 0);
   const fr = freightFor(settings, t.id);
   const hasPO = new Set(pos.filter((p) => (t.po_ids || []).includes(p.id)).map((p) => p.supplierId));
   const driver = driverLinksFor(settings, t.id);
   const stops = driver[0]?.progress?.stops || {};
   const arrived = (t.picks || []).some((p) => p.arrivedAt);
-  const freightOwed = Number(t.freight) > 0;
+  const ours = isOurTruck(t);
+  const rig = rigFor(t, settings);
+  const freightOwed = !ours && Number(t.freight) > 0;
   const brokerPaid = { done: isCleared(fr.paid), half: !!fr.paid && !isCleared(fr.paid), label: fr.paid ? (isCleared(fr.paid) ? `Broker paid by ${fr.paid.via}` : `Broker sent ${fr.paid.via}, waiting to clear`) : "Broker paid" };
   const vendorPay = sids.map((sid) => {
     const pay = paymentFor(t, sid);
@@ -151,15 +155,18 @@ export function stationChecks(t, { vendors = [], pos = [], settings = {} }) {
       { done: live.length > 0, label: "Vendors and units on the truck" },
       { done: live.length > 0 && live.every((p) => Number(p.price) > 0), label: "A price on every line" },
       { done: !!t.date, label: "Pickup date set" },
-      { done: live.length > 0 && spots <= truck.spots && lbs <= truck.maxLbs, label: "Fits the truck (spots and weight)" },
+      { done: live.length > 0 && spots <= rig.spots && (!rig.maxLbs || lbs <= rig.maxLbs), label: ours ? "Fits the Allison and red trailer" : "Fits the truck (spots and weight)" },
       { done: sids.length > 0 && sids.every((sid) => vOf(sid)?.pv?.lat != null), label: "Every stop on the map" },
-      { done: !!t.broker && freightOwed, label: t.broker ? `Broker ${t.broker.trim()}, ${freightOwed ? `freight ${money2(t.freight)}` : "no freight cost yet"}` : "Broker and freight cost" },
+      ours ? { done: true, label: "We haul it on the Allison" }
+        : { done: !!t.broker && freightOwed, label: t.broker ? `Broker ${t.broker.trim()}, ${freightOwed ? `freight ${money2(t.freight)}` : "no freight cost yet"}` : "Broker and freight cost" },
     ];
     case "booked": return [
-      { done: !!t.broker, label: `Broker${t.broker ? `: ${t.broker.trim()}` : ""}` },
-      { done: freightOwed, label: "Freight cost entered" },
+      ...(ours ? [{ done: tripFor(settings, t.id).startMiles != null, label: "Starting mileage written down" }] : [
+        { done: !!t.broker, label: `Broker${t.broker ? `: ${t.broker.trim()}` : ""}` },
+        { done: freightOwed, label: "Freight cost entered" },
+      ]),
       { done: sids.length > 0 && sids.every((sid) => hasPO.has(sid)), label: "POs made for every vendor" },
-      { done: driver.length > 0, label: "Driver link made" },
+      ...(ours ? [] : [{ done: driver.length > 0, label: "Driver link made" }]),
     ];
     case "picked_up": return sids.map((sid) => ({ done: !!stops[sid]?.doneAt, label: `Loaded at ${name(sid)}${stops[sid]?.doneAt ? ` (${new Date(stops[sid].doneAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })})` : ""}` }));
     // The freight invoice is nice to have but never holds a truck up (Leo, Dec 15).

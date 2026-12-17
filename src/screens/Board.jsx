@@ -7,6 +7,8 @@ import { uid, nextNumber } from "../lib/db";
 import { go } from "../lib/nav";
 import { PageHeader, TierBadge } from "../ui.jsx";
 import { STOCK_KEYS, stockKeyFor, stockLabel, stockSize, stockFinish } from "../lib/vendorPage";
+import RigPicture from "../RigPicture.jsx";
+import { rigFor, placeOnRig, spanOf, isOurTruck } from "../lib/rigs";
 import { STATUSES, statusOf, isOut, takeOffAtPickup, truckVendors, owedFor, paymentFor, isCleared, stationChecks, nextStatusOf, freightFor } from "../lib/trucks";
 
 const VENDOR_COLORS = ["#7E2F21", "#4A5D3A", "#B8862B", "#3F5A7A", "#7A4A6E", "#A65D21"];
@@ -151,7 +153,7 @@ export default function Board() {
               onDragOver={(e) => { e.preventDefault(); setOver(st.id); }} onDragLeave={() => setOver((o) => (o === st.id ? null : o))} onDrop={(e) => dropOnColumn(e, st.id)}>
               {head(st.label, list.length, owed > 0 ? `${money(owed)} to pay` : null)}
               {shown.map((t) => (
-                <TruckCard key={t.id} t={t} truck={truck} vName={vName} freight={freightFor(settings, t.id)} checks={stationChecks(t, { vendors, pos, settings })}
+                <TruckCard key={t.id} t={t} truck={truck} vName={vName} freight={freightFor(settings, t.id)} checks={stationChecks(t, { vendors, pos, settings })} rig={rigFor(t, settings)}
                   onDrag={(e) => drag(e, { truck: t.id })} onDrop={(e) => dropOnTruck(e, t)} onMove={(status) => moveTruck(t, status)} />
               ))}
               {list.length > shown.length && <div className="text-xs text-faint px-1">{list.length - shown.length} older paid trucks. See Truckloads.</div>}
@@ -229,21 +231,18 @@ function ShopCard({ shop, trucks, onDrag, onPick }) {
   );
 }
 
-// A truck with its load drawn as a deck of spots, colored by vendor, and a weight bar.
-function TruckCard({ t, truck, vName, freight, checks, onDrag, onDrop, onMove }) {
+// A truck with its load drawn as a little truck with a pill per unit, colored by vendor, and a weight bar.
+function TruckCard({ t, truck, rig, vName, freight, checks, onDrag, onDrop, onMove }) {
   const live = (t.picks || []).filter((p) => p.supplierId && Number(p.units) > 0);
   const sids = truckVendors(t);
   const color = (sid) => VENDOR_COLORS[sids.indexOf(sid) % VENDOR_COLORS.length];
-  const spots = truck.spots || 32;
-  const cells = [];
-  live.forEach((p) => {
-    const n = Math.ceil(Number(p.units) || 0) * Math.max(1, Math.round(Number(p.spotsPerUnit) || 1));
-    for (let i = 0; i < n; i++) cells.push(p.supplierId);
-  });
-  const used = cells.length;
+  const spots = rig.spots;
+  const deck = placeOnRig(sids.map((id) => ({ id })), live, rig);
+  const used = live.reduce((s, p) => s + Math.ceil(Number(p.units) || 0) * spanOf(p), 0);
+  const maxLbs = rig.maxLbs;
   const lbs = live.reduce((s, p) => s + lineLbs(p, truck), 0);
   const bf = live.reduce((s, p) => s + lineBf(p), 0);
-  const heavy = lbs > truck.maxLbs, full = used > spots;
+  const heavy = maxLbs > 0 && lbs > maxLbs, full = used > spots;
   const paying = ["delivered", "needs_payment", "paid"].includes(t.status);
   const paidN = sids.filter((sid) => isCleared(paymentFor(t, sid))).length;
   const sentN = sids.filter((sid) => paymentFor(t, sid) && !isCleared(paymentFor(t, sid))).length;
@@ -261,15 +260,14 @@ function TruckCard({ t, truck, vName, freight, checks, onDrag, onDrop, onMove })
         </div>
       </div>
 
-      {/* The deck: one square per spot, nose first, like the truck page. */}
-      <div className="mt-2 grid gap-[2px] rounded-sm" style={{ gridTemplateColumns: `repeat(${Math.ceil(spots / 4)}, minmax(0, 1fr))`, gridAutoFlow: "column", gridTemplateRows: "repeat(4, 7px)" }} title={`${used} of ${spots} spots`}>
-        {Array.from({ length: Math.max(spots, used) }).map((_, i) => (
-          <div key={i} className="rounded-[1px]" style={{ background: cells[i] ? color(cells[i]) : "var(--color-kraft, #E4DCCB)", outline: i >= spots ? "1px solid #A65D21" : "none" }} />
-        ))}
+      {/* The rig with a pill per unit, nearest the cab first, like the truck page. */}
+      <div className="mt-2 flex items-end gap-1" title={`${used} of ${spots} spots`}>
+        <RigPicture rig={rig} cells={deck.cells} colorOf={color} />
+        {deck.overflow > 0 && <span className="text-[10px] font-bold text-warn shrink-0">+{deck.overflow}</span>}
       </div>
-      <div className="mt-1.5 h-1.5 rounded-full bg-kraft overflow-hidden"><div className={`h-full ${heavy ? "bg-warn" : "bg-moss"}`} style={{ width: `${Math.min(100, (lbs / truck.maxLbs) * 100)}%` }} /></div>
+      {maxLbs > 0 && <div className="mt-1.5 h-1.5 rounded-full bg-kraft overflow-hidden"><div className={`h-full ${heavy ? "bg-warn" : "bg-moss"}`} style={{ width: `${Math.min(100, (lbs / maxLbs) * 100)}%` }} /></div>}
       <div className={`flex justify-between text-[11px] mt-1 ${heavy || full ? "text-warn font-semibold" : "text-faint"}`}>
-        <span>{used}/{spots} spots</span><span>{num(Math.round(lbs / 1000))}k / {num(Math.round(truck.maxLbs / 1000))}k lbs</span>
+        <span>{used}/{spots} spots</span><span>{maxLbs > 0 ? `${num(Math.round(lbs / 1000))}k / ${num(Math.round(maxLbs / 1000))}k lbs` : `${num(Math.round(lbs / 1000))}k lbs`}</span>
       </div>
 
       <div className="mt-2 space-y-0.5">
@@ -291,7 +289,7 @@ function TruckCard({ t, truck, vName, freight, checks, onDrag, onDrop, onMove })
 
       {/* Freight at a glance: broker, cost, invoice in. */}
       {(t.broker || Number(t.freight) > 0) && (
-        <div className="text-[11px] text-faint mt-1.5 truncate">Freight: {t.broker ? t.broker.trim() : "no broker"}{Number(t.freight) ? ` · ${money(t.freight)}` : ""}{paying ? ((freight.invoices || []).length ? " · invoice in" : " · no invoice yet") : ""}{freight.paid ? (isCleared(freight.paid) ? " · paid" : " · sent") : ""}</div>
+        <div className="text-[11px] text-faint mt-1.5 truncate">{isOurTruck(t) ? `Our truck: the Allison${Number(t.freight) ? ` · ${money(t.freight)} trip` : ""}` : <>Freight: {t.broker ? t.broker.trim() : "no broker"}{Number(t.freight) ? ` · ${money(t.freight)}` : ""}{paying ? ((freight.invoices || []).length ? " · invoice in" : " · no invoice yet") : ""}{freight.paid ? (isCleared(freight.paid) ? " · paid" : " · sent") : ""}</>}</div>
       )}
       {nextStatusOf(t.status) && (
         <button onClick={() => onMove(nextStatusOf(t.status))} className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-md bg-ink text-white px-2 py-1.5 text-xs font-semibold hover:bg-ink-2">

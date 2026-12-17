@@ -87,6 +87,11 @@ export default function RigPicture({ rig, cells = [], colorOf, labels = false, m
     <circle key="hl" cx={cx0 + cabW + hood - 1.5} cy={DECK - 5} r={1.4} fill="#fff6c8" stroke={INK} strokeWidth={0.4} />,
     wheel(cx0 + cabW + 3, "fw"),
   );
+  // Our logo on the Allison's door (Leo, Dec 17). Broker trucks aren't ours, so they go without.
+  if (rig.kind === "allison") parts.push(
+    <circle key="lc" cx={cx0 + 9.5} cy={DECK - 4} r={6} fill="#fff" stroke={INK} strokeWidth={0.5} />,
+    <image key="lg" href="/logos/gnws.png" x={cx0 + 4} y={DECK - 9.5} width={11} height={11} />,
+  );
 
   // The pills: course 0 is nearest the cab, the bottom layer fills first.
   const pills = [];

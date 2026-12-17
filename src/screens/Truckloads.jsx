@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone, Truck, ArrowRight, Pencil } from "lucide-react";
+import { Plus, Trash2, ChevronLeft, Mail, Copy, Check, MapPin, Route, FileText, AlertTriangle, ExternalLink, Save, Printer, Smartphone, Truck, ArrowRight, Pencil, ChevronDown, ChevronUp } from "lucide-react";
 import { useData, useMe } from "../store.jsx";
 import { SIZES, FINISHES, sizeOf, finishLabel, priceFor, lineBf, lineBoards, lineLbs, lineCost, skuFor, tierLabel } from "../lib/catalog";
 import { bestRoute, mapsLink, miles } from "../lib/route";
@@ -647,6 +647,11 @@ function Builder({ id }) {
   const [loadOpen, setLoadOpen] = useState(null);
   // Asking before moving on with steps left undone.
   const [moveAsk, setMoveAsk] = useState(false);
+  /* Lines fold down to one row (Leo, Dec 17): vendor, units, size, cost.
+     Ones already filled in start folded; new ones start open. */
+  const [openLines, setOpenLines] = useState(() => Object.fromEntries((existing?.picks || []).map((p) => [p.key, !(p.supplierId && Number(p.units) > 0)])));
+  const lineOpen = (r) => openLines[r.key] ?? !(r.supplierId && Number(r.units) > 0);
+  const toggleLine = (r) => setOpenLines((cur) => ({ ...cur, [r.key]: !lineOpen(r) }));
 
   if (id && !existing) return <div className="text-faint">Truckload not found. <a className="underline" href="#/truckloads">Back</a></div>;
 
@@ -803,18 +808,54 @@ function Builder({ id }) {
   const driverPanel = existing ? <DriverPanel t={existing} live={live} order={order} dirty={dirty} /> : null;
   const loadBody = (
     <div className="space-y-5">
-      <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={rig} overSpots={overSpots} overWeight={overWeight} />
+      {/* The truck and how full it is, in one place, above the lines (Leo, Dec 17). */}
+      <Section title="The truck" action={<span className="text-xs text-faint">{rig.name}, cab on the right</span>}>
+        <div className="flex items-center gap-2">
+          <RigPicture rig={rig} cells={deck.cells} colorOf={colorOf} labels maxWidth={rig.kind === "allison" ? 560 : 760} className="mx-auto" />
+          {deck.overflow > 0 && <div className="text-xs font-bold text-warn px-1 shrink-0">+{deck.overflow} won't fit</div>}
+        </div>
+        {order.length > 0 && (
+          <div className="flex flex-wrap gap-3 mt-3 text-xs">
+            {order.map((s) => <span key={s.id} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: colorOf(s.id) }} /> {s.name}</span>)}
+          </div>
+        )}
+        <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={rig} overSpots={overSpots} overWeight={overWeight} />
+      </Section>
 
       {existing && <CalcRecords truck={existing} />}
 
-      <Section title="What goes on the truck" action={<Btn kind="soft" onClick={() => set({ picks: [...t.picks, blankPick()] })}><Plus size={14} /> Add a line</Btn>}>
+      <Section title="What goes on the truck" action={
+        <div className="flex items-center gap-3">
+          {rows.length > 1 && (
+            <button className="whitespace-nowrap text-xs text-faint underline underline-offset-2 hover:text-ink" onClick={() => { const any = rows.some(lineOpen); setOpenLines(Object.fromEntries(rows.map((r) => [r.key, !any]))); }}>
+              {rows.some(lineOpen) ? "Fold all" : "Open all"}
+            </button>
+          )}
+          <Btn kind="soft" className="whitespace-nowrap" onClick={() => { const nb = blankPick(); setOpenLines((cur) => ({ ...cur, [nb.key]: true })); set({ picks: [...t.picks, nb] }); }}><Plus size={14} /> Add a line</Btn>
+        </div>}>
         <div className="space-y-3">
           {rows.map((r) => {
             const s = sizeOf(r.size);
             const listed = r.v ? priceFor(r.v.pv, r.size, r.finish) : 0;
             const isDF = r.size === "DF";
+            if (!lineOpen(r)) return (
+              <button key={r.key} onClick={() => toggleLine(r)} className="w-full text-left rounded-lg border border-kraft px-3 py-2 flex items-center gap-3 hover:bg-paper">
+                <span className="h-3 w-3 rounded-sm shrink-0" style={{ background: r.supplierId ? colorOf(r.supplierId) : "#ece6d9" }} />
+                {/* Name over the units on a phone, side by side on a computer. */}
+                <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-3">
+                  <span className="block font-semibold truncate">{r.v?.name || "No vendor"}</span>
+                  <span className="block text-sm text-faint truncate">{num(Number(r.units) || 0)} unit{Number(r.units) === 1 ? "" : "s"} · {r.size}{r.finish !== "natural" ? ` ${finishLabel(r.finish).toLowerCase()}` : ""}{r.desc ? ` · ${r.desc}` : ""}</span>
+                  {r.supplierId && !(Number(r.price) > 0) && <span className="block text-xs text-warn">Needs a price</span>}
+                </span>
+                <span className="font-semibold text-sm shrink-0">{Number(r.units) > 0 ? money(r.cost) : ""}</span>
+                <ChevronDown size={15} className="text-faint shrink-0" />
+              </button>
+            );
             return (
               <div key={r.key} className="rounded-lg border border-kraft p-3">
+                {r.supplierId && Number(r.units) > 0 && (
+                  <button onClick={() => toggleLine(r)} className="w-full flex items-center justify-end gap-1 text-xs text-faint hover:text-ink -mt-1 mb-1">Fold <ChevronUp size={13} /></button>
+                )}
                 <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
                   <Field label="Vendor" className="col-span-2 sm:col-span-3">
                     <select className="field" value={r.supplierId} onChange={(e) => {
@@ -872,7 +913,7 @@ function Builder({ id }) {
         </div>
       </Section>
 
-      <div className="grid lg:grid-cols-2 gap-5">
+      <div>
         <Section title={<span className="flex items-center gap-2"><Route size={16} /> Pickup order</span>}
           action={order.length > 1 && <label className="flex items-center gap-1.5 text-xs text-faint"><input type="checkbox" checked={!!t.route_locked} onChange={(e) => set({ route_locked: e.target.checked, route: order.map((s) => s.id) })} /> Set by hand</label>}>
           {order.length === 0 ? <Empty>Add vendors to see the route.</Empty> : (
@@ -935,16 +976,6 @@ function Builder({ id }) {
               )}
             </>
           )}
-        </Section>
-
-        <Section title="How it loads" action={<span className="text-xs text-faint">{rig.name}, cab on the right</span>}>
-          <div className="flex items-center gap-2">
-            <RigPicture rig={rig} cells={deck.cells} colorOf={colorOf} labels maxWidth={rig.kind === "allison" ? 560 : 760} className="mx-auto" />
-            {deck.overflow > 0 && <div className="text-xs font-bold text-warn px-1 shrink-0">+{deck.overflow} won't fit</div>}
-          </div>
-          <div className="flex flex-wrap gap-3 mt-3 text-xs">
-            {order.map((s) => <span key={s.id} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: colorOf(s.id) }} /> {s.name}</span>)}
-          </div>
         </Section>
       </div>
 
@@ -1133,38 +1164,24 @@ const Num = ({ label, value }) => (
 
 function TruckGauge({ units, used, lbs, truck, overSpots, overWeight }) {
   const bar = (val, max, over) => (
-    <div className="h-2.5 rounded-full bg-kraft overflow-hidden"><div className={`h-full ${over ? "bg-warn" : "bg-moss"}`} style={{ width: `${Math.min(100, (val / max) * 100)}%` }} /></div>
+    <div className="h-2 rounded-full bg-kraft overflow-hidden"><div className={`h-full ${over ? "bg-warn" : "bg-moss"}`} style={{ width: `${Math.min(100, (val / max) * 100)}%` }} /></div>
   );
   // Our own truck has no weight limit until one is set in Settings.
-  const limit = truck.maxLbs && lbs / truck.maxLbs >= used / truck.spots ? "weight" : "space";
-  if (!truck.maxLbs) return (
-    <div className="grid sm:grid-cols-2 gap-3">
-      <div className="card p-4">
-        <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Weight</span><span className="text-faint">{num(lbs)} lbs</span></div>
-        <div className="text-xs text-faint">No max weight for {truck.name} yet. Set it in Settings to have it checked.</div>
-      </div>
-      <SpotsCard units={units} used={used} truck={truck} overSpots={overSpots} bar={bar} limit={limit} />
-    </div>
-  );
   return (
-    <div className="grid sm:grid-cols-2 gap-3">
-      <div className="card p-4">
-        <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Weight</span><span className={overWeight ? "text-warn font-bold" : "text-faint"}>{num(lbs)} / {num(truck.maxLbs)} lbs</span></div>
-        {bar(lbs, truck.maxLbs, overWeight)}
-        <div className="text-xs mt-1.5 text-faint">{overWeight ? `${num(lbs - truck.maxLbs)} lbs over` : `${num(truck.maxLbs - lbs)} lbs of room`}{limit === "weight" && units > 0 ? " · weight is the limit" : ""}</div>
+    <div className="grid sm:grid-cols-2 gap-x-6 gap-y-3 mt-4 pt-4 border-t border-kraft">
+      <div>
+        <div className="flex justify-between text-sm mb-1.5"><span className="font-semibold">Spots</span><span className={overSpots ? "text-warn font-bold" : "text-faint"}>{used} / {truck.spots}{used !== units ? ` · ${units} units` : ""}</span></div>
+        {bar(used, truck.spots, overSpots)}
+        <div className="text-xs mt-1 text-faint">{overSpots ? `${used - truck.spots} spots too many` : `${truck.spots - used} spots open`}</div>
       </div>
-      <SpotsCard units={units} used={used} truck={truck} overSpots={overSpots} bar={bar} limit={limit} />
+      <div>
+        <div className="flex justify-between text-sm mb-1.5"><span className="font-semibold">Weight</span><span className={overWeight ? "text-warn font-bold" : "text-faint"}>{num(lbs)}{truck.maxLbs ? ` / ${num(truck.maxLbs)}` : ""} lbs</span></div>
+        {truck.maxLbs ? bar(lbs, truck.maxLbs, overWeight) : null}
+        <div className="text-xs mt-1 text-faint">{!truck.maxLbs ? `No max weight for ${truck.name} yet. Set it in Settings to have it checked.` : overWeight ? `${num(lbs - truck.maxLbs)} lbs over` : `${num(truck.maxLbs - lbs)} lbs of room`}</div>
+      </div>
     </div>
   );
 }
-
-const SpotsCard = ({ units, used, truck, overSpots, bar, limit }) => (
-  <div className="card p-4">
-    <div className="flex justify-between text-sm mb-2"><span className="font-semibold">Spots</span><span className={overSpots ? "text-warn font-bold" : "text-faint"}>{used} / {truck.spots} spots{used !== units ? ` · ${units} units` : ""}</span></div>
-    {bar(used, truck.spots, overSpots)}
-    <div className="text-xs mt-1.5 text-faint">{overSpots ? `${used - truck.spots} spots too many` : `${truck.spots - used} spots open`}{limit === "space" && units > 0 ? " · space is the limit" : ""}</div>
-  </div>
-);
 
 /* Deck space per unit. Standard units fill one spot; longer material runs
    down the trailer and covers that many courses in the same position. */

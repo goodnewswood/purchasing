@@ -141,7 +141,7 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="md:hidden sticky top-0 z-30 bg-ink text-white px-4 py-3 flex items-center justify-between">
           {/* Smaller on a phone, since this bar stays on screen while scrolling. */}
-          <div className="flex items-center gap-2 font-extrabold tracking-tight"><img src="/logos/beaver-holiday.png" alt="" className="h-9 w-auto" />GNWS Purchasing</div>
+          <div className="flex items-center gap-2 font-extrabold tracking-tight whitespace-nowrap"><img src="/logos/beaver-holiday.png" alt="" className="h-9 w-auto" /><span><span className="hidden min-[430px]:inline">GNWS </span>Purchasing</span></div>
           <div className="ml-auto mr-2"><UndoRedo /></div>
           <select className="rounded bg-ink-2 border border-white/10 px-2 py-1 text-xs" value={me} onChange={(e) => setMe(e.target.value)}>
             <option value="">Who are you?</option>

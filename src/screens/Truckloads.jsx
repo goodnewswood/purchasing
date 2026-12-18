@@ -691,6 +691,13 @@ function Builder({ id }) {
   }, 0) : 0;
 
   const deck = placeOnRig(order, live, rig);
+  // Units on the truck for each size and finish, most first.
+  const bySize = Object.values(live.reduce((m, r) => {
+    const key = `${r.size}|${r.finish || "natural"}`;
+    m[key] = m[key] || { key, size: r.size, finish: r.finish || "natural", units: 0 };
+    m[key].units += Number(r.units) || 0;
+    return m;
+  }, {})).sort((a, b) => b.units - a.units);
 
   /* POs go out one vendor at a time. A vendor that already has a PO from
      this truck is skipped, so someone can add more vendors later and make
@@ -817,6 +824,19 @@ function Builder({ id }) {
         {order.length > 0 && (
           <div className="flex flex-wrap gap-3 mt-3 text-xs">
             {order.map((s) => <span key={s.id} className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm" style={{ background: colorOf(s.id) }} /> {s.name}</span>)}
+          </div>
+        )}
+        {/* Units by size, so you can see how many 185s are on at a glance (Leo, Dec 18). */}
+        {bySize.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            {bySize.map((x) => (
+              <span key={x.key} className="inline-flex items-baseline gap-1.5 rounded-md bg-paper border border-kraft px-2.5 py-1 text-sm">
+                <span className="font-mono font-bold">{x.size}</span>
+                {x.finish !== "natural" && <span className="text-faint text-xs">{finishLabel(x.finish).toLowerCase()}</span>}
+                <span className="font-semibold">{num(x.units)} unit{x.units === 1 ? "" : "s"}</span>
+              </span>
+            ))}
+            {!overSpots && rig.spots - spotsUsed > 0 && <span className="text-xs text-faint">Room for {rig.spots - spotsUsed} more</span>}
           </div>
         )}
         <TruckGauge units={units} used={spotsUsed} lbs={lbs} truck={rig} overSpots={overSpots} overWeight={overWeight} />

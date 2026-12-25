@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { botLogin } from "./_bot.js";
 import { validToken } from "../src/lib/driver.js";
 import { VENDOR_PREFIX, VENDOR_WORK_PREFIX, STOCK_KEYS, vendorData, partialText } from "../src/lib/vendorPage.js";
 
@@ -10,7 +11,7 @@ import { VENDOR_PREFIX, VENDOR_WORK_PREFIX, STOCK_KEYS, vendorData, partialText 
 const sb = createClient(
   process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY,
-  { auth: { persistSession: false } },
+  { auth: { persistSession: false, autoRefreshToken: false } },
 );
 const BUCKET = "wo-photos";
 const KV_SUPPLIERS = "gnws-shared-suppliers-v1";
@@ -67,6 +68,7 @@ const cleanDate = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) ? d : null
 const text = (s, n = 500) => String(s || "").trim().slice(0, n) || null;
 
 export default async function handler(req, res) {
+  await botLogin(sb);
   res.setHeader("Cache-Control", "no-store");
   const token = String(req.query?.t || "");
   if (!validToken(token)) return res.status(404).json({ error: "This link isn't valid." });

@@ -4,6 +4,8 @@ import { useData } from "../store.jsx";
 import { brokerList } from "../lib/brokers";
 import { POINTS } from "../lib/vendorPage";
 import { PageHeader, Section, Field, Btn } from "../ui.jsx";
+import { LoginsPanel } from "../LoginGate.jsx";
+import { sb } from "../lib/db.js";
 
 function SettingForm({ title, keyName, fields, help }) {
   const { settings, saveSetting } = useData();
@@ -170,6 +172,8 @@ export default function Settings() {
   return (
     <div className="space-y-5">
       <PageHeader title="Settings" />
+      {/* Who's logged in, PINs, log out (Ero, Dec 25). */}
+      <Section title="Login"><LoginsPanel sb={sb} /></Section>
       <Brokers />
       <DeliveryContacts />
       <PointPhones />

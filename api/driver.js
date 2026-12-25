@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { botLogin } from "./_bot.js";
 import { DRIVER_PREFIX, validToken, driverData } from "../src/lib/driver.js";
 
 /* The driver's page talks only to this. A link's token opens one truck: this
@@ -8,7 +9,7 @@ import { DRIVER_PREFIX, validToken, driverData } from "../src/lib/driver.js";
 const sb = createClient(
   process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY,
-  { auth: { persistSession: false } },
+  { auth: { persistSession: false, autoRefreshToken: false } },
 );
 // Photos and signatures go in the bucket Ops already uses for pictures, in their own folder.
 const BUCKET = "wo-photos";
@@ -57,6 +58,7 @@ async function upload(token, kind, dataUrl) {
 }
 
 export default async function handler(req, res) {
+  await botLogin(sb);
   res.setHeader("Cache-Control", "no-store");
   const token = String(req.query?.t || "");
   if (!validToken(token)) return res.status(404).json({ error: "This link isn't valid." });

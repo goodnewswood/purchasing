@@ -47,3 +47,7 @@ and vendor checks. Sister apps: GNWS Office (`goodnewswood/office`, sales) and G
   must pass. Commit and push straight to `main`.
 - There is no staging. Local dev reads and writes production data. Don't change live records
   unless asked, and put back anything you change while testing.
+
+## Logins (Dec 25, 2026)
+
+- Name + 4-digit PIN login (`src/LoginGate.jsx`, same file as Ops and Office). The database only answers logged-in users. `api/driver.js` and `api/vendor.js` log in as "GNWS Automations" through `api/_bot.js` (`GNWS_BOT_EMAIL`, `GNWS_BOT_PASSWORD` in Vercel). See "Logins" in the Ops CLAUDE.md.

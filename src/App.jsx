@@ -77,7 +77,7 @@ export default function App() {
   const [section = "home", id, sub] = useRoute();
 
   if (status === "loading") {
-    return <div className="h-full flex items-center justify-center text-faint font-mono text-sm">Loading purchasing data…</div>;
+    return <LogoLoader label="Loading purchasing data…" />;
   }
   if (status === "error") {
     return (
@@ -162,6 +162,21 @@ export default function App() {
           })}
         </nav>
       </div>
+    </div>
+  );
+}
+
+// The loading screen: the GNWS beaver with a light running along the edges of
+// the letters. Its styles live in index.html, so the same screen shows before
+// the app's code arrives and while the data loads.
+function LogoLoader({ label = "Loading…" }) {
+  return (
+    <div className="gnws-loader">
+      <div className="gnws-logo">
+        <img src="/gnws-logo.webp" alt="Good News Wood Salvation" />
+        <div className="gnws-glow"><div className="gnws-light" /></div>
+      </div>
+      <div className="gnws-loader-text">{label}</div>
     </div>
   );
 }

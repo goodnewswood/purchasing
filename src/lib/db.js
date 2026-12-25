@@ -5,7 +5,10 @@ import { createClient } from "@supabase/supabase-js";
    Ops use for vendors, products and purchase orders. */
 export const sb = createClient(
   import.meta.env.VITE_SUPABASE_URL,
-  import.meta.env.VITE_SUPABASE_ANON_KEY
+  import.meta.env.VITE_SUPABASE_ANON_KEY,
+  // Keep the sign-in on this phone or computer, refresh it, and pick up the
+  // magic-link tokens when someone comes back from their email.
+  { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }
 );
 
 export const KV = {

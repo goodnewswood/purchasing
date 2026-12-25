@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { LayoutGrid, Columns3, Users, Container, History as HistoryIcon, FileCheck2, PieChart as PieIcon, Settings as SettingsIcon, RefreshCw, Undo2, Redo2 } from "lucide-react";
+import { LayoutGrid, Columns3, Users, Container, History as HistoryIcon, FileCheck2, PieChart as PieIcon, Settings as SettingsIcon, RefreshCw, Undo2, Redo2, LogOut, Shield } from "lucide-react";
 import { useData, useMe } from "./store.jsx";
+import { useAuth } from "./components/AuthGate.jsx";
 import Home from "./screens/Home.jsx";
 import Vendors from "./screens/Vendors.jsx";
 import Truckloads from "./screens/Truckloads.jsx";
@@ -73,6 +74,7 @@ function UndoRedo({ dark, shortcuts }) {
 
 export default function App() {
   const { status, error, reload } = useData();
+  const { appUser, signOut, openTeamAccess } = useAuth();
   const [me, setMe] = useMe();
   const [section = "home", id, sub] = useRoute();
 
@@ -135,6 +137,10 @@ export default function App() {
             {TEAM.map((t) => <option key={t}>{t}</option>)}
           </select>
           <button onClick={reload} className="flex items-center gap-1.5 text-xs text-kraft-dark hover:text-white"><RefreshCw size={12} /> Refresh data</button>
+          {appUser?.is_admin && (
+            <button onClick={openTeamAccess} className="flex items-center gap-1.5 text-xs text-kraft-dark hover:text-white"><Shield size={12} /> Team Access</button>
+          )}
+          <button onClick={signOut} className="flex items-center gap-1.5 text-xs text-kraft-dark hover:text-white"><LogOut size={12} /> Sign out</button>
         </div>
       </aside>
 
@@ -147,6 +153,10 @@ export default function App() {
             <option value="">Who are you?</option>
             {TEAM.map((t) => <option key={t}>{t}</option>)}
           </select>
+          {appUser?.is_admin && (
+            <button onClick={openTeamAccess} className="ml-1 p-1.5 rounded text-kraft-dark hover:text-white" title="Team Access" aria-label="Team Access"><Shield size={16} /></button>
+          )}
+          <button onClick={signOut} className="ml-1 p-1.5 rounded text-kraft-dark hover:text-white" title="Sign out" aria-label="Sign out"><LogOut size={16} /></button>
         </header>
         {/* The board is wide on purpose: every column side by side. */}
         <main className={`flex-1 w-full ${section === "board" ? "min-w-0" : "max-w-6xl"} mx-auto px-4 sm:px-6 py-6 pb-28 md:pb-10`}>{screen}</main>

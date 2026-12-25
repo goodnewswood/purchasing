@@ -176,6 +176,7 @@ function LogoLoader({ label = "Loading…" }) {
         <img src="/gnws-logo.webp" alt="Good News Wood Salvation" />
         <div className="gnws-glow"><div className="gnws-light" /></div>
       </div>
+      <div className="gnws-app-name">GNWS Purchasing</div>
       <div className="gnws-loader-text">{label}</div>
     </div>
   );
